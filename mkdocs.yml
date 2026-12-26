@@ -95,4 +95,5 @@ nav:
     - CLI: api/cli.md
   - Development:
     - Setup: development/index.md
+    - Contributing: CONTRIBUTING.md
     - TODO: development/todo.md

@@ -44,6 +44,8 @@ class DeepLCFeatureGenerator(BaseFeatureGenerator):
     mod_dict : dict, optional
         Unused compatibility argument.
 
+    Notes
+    -----
     The generated features include:
     - observed_retention_time: Original retention time from the data
     - predicted_retention_time: DeepLC predicted retention time

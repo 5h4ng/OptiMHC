@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- Preview and prepare patch, minor and major releases with `scripts/bump_version.py`.
+- Added a short guide to reporting bugs, improving the manual and submitting code.
+
+### Changed
+
+- The Python package and CLI now read the version from installed package metadata.
+
 ## 0.2.1 - 2026-08-29
 
 ### Fixed
