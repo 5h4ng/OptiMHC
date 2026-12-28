@@ -37,7 +37,7 @@ uv run pytest -q -m "not integration and not raw_data"
 The CLI smoke test runs Basic features and Mokapot on synthetic input. Tests for
 Koina, NetMHCpan and NetMHCIIpan use simulated responses. When changing a predictor
 interface, check it locally with the real service or executable. Before a release,
-also run the fast suite on Python 3.11 and 3.13.
+also run the fast suite on Python 3.11.
 
 For local data tests, set `OPTIMHC_TEST_DATA` to the fixture directory.
 

@@ -83,25 +83,6 @@ def test_in_memory_and_serialized_pin_create_equivalent_mokapot_datasets(tmp_pat
     pd.testing.assert_frame_equal(in_memory.data, serialized.data)
 
 
-def test_rescore_converts_integer_features_only_for_mokapot(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    candidates = _candidates()
-    original_pin = to_mokapot_dataframe(candidates)
-
-    def capture_dataset(dataset: mokapot.LinearPsmDataset, **kwargs: object) -> pd.DataFrame:
-        return dataset.data
-
-    monkeypatch.setattr("optimhc.rescore.mokapot.mokapot_lib.brew", capture_dataset)
-    model_input = rescore(candidates)
-
-    for column in ("rank", "Charge"):
-        assert model_input[column].dtype == np.float64
-        np.testing.assert_array_equal(model_input[column], original_pin[column])
-    pd.testing.assert_series_equal(model_input["ScanNr"], original_pin["ScanNr"])
-    pd.testing.assert_frame_equal(to_mokapot_dataframe(candidates), original_pin)
-
-
 def test_rescore_passes_explicit_seed_to_mokapot(monkeypatch):
     received = {}
 

@@ -143,10 +143,6 @@ def rescore(
 ):
     """Run Mokapot rescoring with the requested features and random seed."""
     dataset = convert_to_mokapot_dataset(psms, rescoring_features=rescoring_features)
-    # Mokapot 0.10 casts integer features with np.float_, removed in NumPy 2.
-    # Keep the conversion local to training so PIN files and spectrum IDs stay intact.
-    for column in dataset.features.select_dtypes(include="integer"):
-        dataset.data[column] = dataset.data[column].astype(np.float64)
     logger.info("Rescoring PSMs with mokapot.")
     return mokapot_lib.brew(
         dataset,
