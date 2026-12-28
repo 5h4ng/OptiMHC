@@ -4,7 +4,7 @@
 
 ### Breaking
 
-- OptiMHC now requires Python 3.11 or 3.12. If you use Python 3.10, create a
+- OptiMHC now requires Python 3.11–3.13. If you use Python 3.10, create a
   new environment with a supported Python version and reinstall OptiMHC.
 
 ### Security
@@ -14,6 +14,7 @@
 
 ### Added
 
+- Added Python 3.13 support with NumPy 2. Python 3.11 and 3.12 keep NumPy 1.26.
 - Preview and prepare patch, minor and major releases with `scripts/bump_version.py`.
 - Added a short guide to reporting bugs, improving the manual and submitting code.
 

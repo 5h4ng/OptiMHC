@@ -11,26 +11,34 @@ authors = [
 ]
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11,<3.14"
 dependencies = [
-    "deeplc==3.1.1",
-    "koinapy>=0.0.10",
+    # Python 3.13 needs NumPy 2 and compatible predictor packages.
+    "deeplc==3.1.1; python_version < '3.13'",
+    "deeplc==3.1.4; python_version >= '3.13'",
+    "koinapy>=0.0.10; python_version < '3.13'",
+    "koinapy>=0.0.11; python_version >= '3.13'",
     "lxml==6.2.1",
     "matplotlib==3.9.2",
-    "mhctools @ git+https://github.com/openvax/mhctools.git@868ed09b4dfcab18aed563727d65bca3408476ea",
+    "mhctools @ git+https://github.com/openvax/mhctools.git@868ed09b4dfcab18aed563727d65bca3408476ea ; python_version < '3.13'",
+    "mhctools==2.1.0; python_version >= '3.13'",
     "setuptools<82,>=61", # mhctools and MHCflurry import pkg_resources at runtime
     "mhcflurry==2.1.4",
     "mokapot==0.10.0",
     "networkx==3.2.1",
-    "numpy==1.26.4",
+    "numpy==1.26.4; python_version < '3.13'",
+    "numpy==2.2.6; python_version >= '3.13'",
     "pandas==2.2.3",
     "pyarrow<26", # DeepLC imports PyArrow via psm-utils. PyArrow 26 requires NumPy 2.
     "pyteomics==4.7.5",
     "PyYAML==6.0.2",
     "scikit_learn==1.5.2",
-    "scipy==1.13.1",
+    "scipy==1.13.1; python_version < '3.13'",
+    "scipy==1.15.3; python_version >= '3.13'",
     "seaborn==0.13.2",
+    "standard-pipes; python_version >= '3.13'", # MHCflurry still imports pipes.quote
     "tqdm==4.67.0",
+    "typechecks>=0.1.0; python_version >= '3.13'", # Required by mhctools 2.1
     "xgboost==1.7.6",
     "numba>=0.64.0",
 ]
