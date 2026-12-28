@@ -16,14 +16,7 @@ The **DeepLC** feature (`name: DeepLC`) predicts peptide retention times using t
 
 ## Computation
 
-### Step 1: Preprocessing
-
-Peptide sequences are preprocessed for DeepLC input:
-
-1. The reader provides the unmodified amino-acid sequence.
-2. Parsed modification names and sites are converted to the format expected by DeepLC.
-
-### Step 2: Calibration
+### Step 1: Calibration
 
 OptiMHC calibrates DeepLC separately for each acquisition run. This prevents
 files with different chromatographic gradients from influencing one another.
@@ -36,12 +29,12 @@ For every run, the calibration procedure is:
 3. **Filter** to target PSMs only (decoys are excluded from calibration).
 4. **Calibrate** the DeepLC predictor using the observed retention times of the calibration set.
 
-### Step 3: Prediction
+### Step 2: Prediction
 
 Immediately after calibrating a run, DeepLC predicts retention times only for
 PSMs from that run. The predictions are then restored to the original PSM order.
 
-### Step 4: Feature Computation
+### Step 3: Feature Computation
 
 Let \( t_\mathrm{obs} \) and \( t_\mathrm{pred} \) denote the observed and predicted retention times, respectively.
 

@@ -2,7 +2,11 @@
 
 ## Requirements
 
-- Python >= 3.10, < 3.13
+Use Python 3.11 or 3.12. If you are upgrading from Python 3.10, create a
+new environment with a supported Python version before installing OptiMHC.
+
+Python 3.13 and later are unsupported because OptiMHC's integration
+with MHCflurry 2.1.4 is incompatible with NumPy 2.
 
 ## Install from Source
 

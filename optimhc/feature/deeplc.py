@@ -44,12 +44,12 @@ class DeepLCFeatureGenerator(BaseFeatureGenerator):
     mod_dict : dict, optional
         Unused compatibility argument.
 
-    The generated features include:
-    - observed_retention_time: Original retention time from the data
-    - predicted_retention_time: DeepLC predicted retention time
-    - retention_time_diff: Difference between predicted and observed times
-    - abs_retention_time_diff: Absolute difference between predicted and observed times
-    - retention_time_ratio: Ratio of min(pred,obs) to max(pred,obs)
+    Notes
+    -----
+    With calibration enabled, DeepLC calibrates and predicts separately for
+    each acquisition run. The five retention-time features are the observed
+    and predicted times, their signed (predicted minus observed) and absolute
+    deviations, and the ratio of the smaller time to the larger time.
     """
 
     def __init__(

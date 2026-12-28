@@ -16,10 +16,6 @@ The **Basic** feature (`name: Basic`) computes simple sequence-level properties 
 
 ## Computation
 
-### Preprocessing
-
-The feature uses the unmodified peptide sequence provided by the PSM reader.
-
 ### Length Features
 
 Let \( L \) denote the length of a peptide and \( \bar{L} \) the average peptide length across the entire dataset of \( N \) PSMs:

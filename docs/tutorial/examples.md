@@ -125,6 +125,12 @@ Experiment mode compares feature subsets on the same input data. General
 settings and generators remain at the top level. The `experiments` list selects
 the feature groups and model for each run.
 
+In this example, both workflows rescore the same candidate PSMs with the
+Percolator model in Mokapot. `Baseline` uses the original features. The
+second workflow adds Basic descriptors, Context scores and motif scores.
+Include `ContigFeatures` only when `OverlappingPeptide` has an
+`overlappingScore` column configured.
+
 ```yaml
 experiments:
   - name: Baseline

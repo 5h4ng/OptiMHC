@@ -153,30 +153,8 @@ def test_mokapot_input_rejects_invalid_declared_features(invalid):
         to_mokapot_dataframe(candidates)
 
 
-def test_seeded_rescoring_is_repeatable_and_competes_once_per_spectrum():
-    records = []
-    for spectrum_index in range(600):
-        winning_candidate_is_decoy = spectrum_index % 10 == 0
-        for rank in (1, 2):
-            is_decoy = winning_candidate_is_decoy if rank == 1 else not winning_candidate_is_decoy
-            records.append(
-                {
-                    "psm_id": len(records),
-                    "run": "run_a" if spectrum_index < 300 else "run_b",
-                    "scan": spectrum_index % 300 + 1,
-                    "rank": rank,
-                    "sequence": "PEPTIDEAK" if rank == 1 else "PEPTIDECK",
-                    "mods": "",
-                    "mod_sites": "",
-                    "charge": 2,
-                    "proteins": "DECOY_P1" if is_decoy else "P1",
-                    "is_decoy": is_decoy,
-                    "score": float(20 - rank + spectrum_index / 1000),
-                }
-            )
-    candidates = PsmContainer(
-        pd.DataFrame.from_records(records), feature_columns=("score", "rank")
-    )
+def test_seeded_rescoring_is_repeatable_and_competes_once_per_spectrum(rescoring_candidates):
+    candidates = rescoring_candidates
     assert len(convert_to_mokapot_dataset(candidates).data) == 1_200
 
     confidence = []

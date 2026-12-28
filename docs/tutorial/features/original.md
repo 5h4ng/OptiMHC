@@ -1,17 +1,17 @@
 # Original Features
 
-Original features are the initial scores and derived quantities declared by an input reader.
-They are ordinary PSM DataFrame columns listed in `psms.feature_columns`. Experiment mode
-exposes them as the `Original` entry in its run-local feature manifest; the PsmContainer itself
-does not maintain a source registry. The exact columns depend on the input format.
+OptiMHC starts with the scores from your database search. With pepXML input,
+it also calculates features such as precursor mass error and the fraction of
+matched ions. With PIN input, it uses the numeric features in the file.
+
+To measure how much additional features improve identification, use
+`source: [Original]` as the baseline in [experiment mode](../examples.md#experiment-mode).
 
 ## PepXML Features
 
-When parsing PepXML files, OptiMHC extracts raw search engine scores and computes several derived features.
+### Search Engine Scores
 
-### Search Engine Score
-
-All `<search_score>` elements from the PepXML file are extracted as features. The exact columns depend on the search engine that produced the file. For example, Comet produces:
+OptiMHC reads the scores reported by your search engine. Common Comet scores include
 
 - `xcorr` — cross-correlation score
 - `deltacn` — delta correlation (difference to next-best match)
@@ -20,7 +20,7 @@ All `<search_score>` elements from the PepXML file are extracted as features. Th
 - `sprank` — SP rank
 - `expect` — expectation value (E-value)
 
-Other search engines (X!Tandem, MSFragger, etc.) produce their own score columns, all of which are automatically included.
+Other search engines, such as X!Tandem and MSFragger, supply their own score columns.
 
 ### Mass Difference Features
 
@@ -86,33 +86,22 @@ The `num_matched_peptides` column is always log-transformed as \( \log_{10}(x) \
 
 ### Decoy Detection
 
-A PSM is labeled as a **decoy** if the first protein accession starts with the `decoyPrefix` (default: `DECOY_`). If any alternative protein accession does *not* start with the prefix, the PSM is re-labeled as a **target**.
+OptiMHC labels a candidate as a decoy only if every matching protein
+accession starts with `decoyPrefix` (default `DECOY_`).
 
-### Additional Metadata
+### Candidate Rank
 
-The reader also stores these PSM fields. Only `rank` is used as a rescoring feature:
-
-- `run` — acquisition run / raw-file identifier
-- `scan` — scan number
-- `rank` — candidate rank and rescoring feature
-- `is_decoy` — Boolean target/decoy state
-- `calc_mass` — calculated neutral mass
-- `sequence`, `mods`, `mod_sites` — normalized peptidoform fields
-- `proteins` — protein accessions
-- `charge` — internal precursor charge metadata; input charge columns remain features
-- `retention_time` — seconds for pepXML; PIN values are multiplied by 60 when the column maximum is below 500
-
----
+OptiMHC keeps every candidate reported for a spectrum and uses its search
+rank as a feature. If the search engine omits the rank, OptiMHC uses `1`.
 
 ## PIN Features
 
-When parsing PIN files, the feature set is determined by the file itself. Columns not recognized
-as metadata are retained as rescoring features when all their values are numeric. Non-numeric
-extra columns are skipped with a warning. Rank is preserved from a rank column when present,
-otherwise parsed from a trailing `_<rank>` in `SpecId`, and synthesized as `1` only when neither
-representation is available. See [PIN Input](../pin-format.md) for the supported metadata,
-peptide, and charge formats.
+OptiMHC keeps numeric feature columns, including the input charge columns.
+It skips non-numeric extra columns with a warning. The `Label` column
+identifies targets (`1`) and decoys (`-1`).
 
-Column name matching is case-insensitive. Charge columns matching the pattern `charge[_]?\d+` (e.g., `charge1`, `charge_2`) are detected automatically. For each PSM, the charge value is determined by which charge column contains a value of 1.
+OptiMHC uses the `rank` column when available. Otherwise, it reads a trailing
+`_<rank>` from `SpecId` or uses `1` if neither is available.
 
-The Label column uses the convention `1` for target and `-1` for decoy.
+See [PIN Input](../pin-format.md) for the required fields, supported charge
+formats and retention-time units.

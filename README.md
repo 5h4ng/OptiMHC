@@ -50,5 +50,6 @@ optimhc pipeline --config /path/to/config.yaml
 - [Pipeline Workflow](docs/tutorial/workflow.md)
 - [Feature Reference](docs/tutorial/features/index.md)
 - [API Reference](https://optimhc.readthedocs.io/)
+- [Contributing](docs/CONTRIBUTING.md)
 
 Release notes and migration information are available in the [changelog](CHANGELOG.md).

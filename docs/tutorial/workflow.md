@@ -1,125 +1,53 @@
 # Pipeline Workflow
 
-This page explains the complete OptiMHC pipeline from input to output. Understanding the workflow helps you choose the right configuration for your data and troubleshoot issues.
-
-## Overview
-
-The pipeline executes in five sequential stages:
-
-```
-1. Configuration loading
-2. Input parsing
-3. Feature generation
-4. Rescoring
-5. Output & visualization
-```
+OptiMHC rescores candidate peptide–spectrum matches (PSMs) from a database
+search and reports confidence at the PSM and peptide levels. The
+[Quick Start](../getting-started/quickstart.md) walks through a complete HLA-I example.
 
 ## Stage 1: Configuration
 
-OptiMHC uses a layered configuration system. Settings are resolved in the following precedence order (highest to lowest):
-
-1. **CLI flags** — command-line arguments override everything.
-2. **YAML file** — values from the `--config` file.
-3. **Default config** — built-in defaults for all settings.
-
-The default configuration provides sensible starting values:
-
-```yaml
-outputDir: ./results
-inputType: pepxml
-decoyPrefix: DECOY_
-visualization: true
-saveModels: true
-keepIntermediate: true
-toFlashLFQ: true
-numProcesses: 4
-logLevel: INFO
-rescore:
-  testFDR: 0.01
-  trainFDR: 0.01
-  model: Percolator
-  numJobs: 1
-  seed: 1
-```
-
-The `Config` class deep-merges your YAML file with these defaults, so you only need to specify what differs.
+Choose your input files, feature generators and output directory in a YAML
+file. Run the analysis with `optimhc pipeline --config my_config.yaml`.
+Command-line options override the corresponding YAML settings. OptiMHC uses
+[defaults](../getting-started/configuration.md) for settings you omit.
 
 ## Stage 2: Input Parsing
 
-OptiMHC accepts two input formats:
+Use one input format per analysis. Each file should include both target and
+decoy candidates from your database search.
 
-### PepXML
+- **pepXML** — Set `decoyPrefix` to match your database. OptiMHC keeps all
+  candidate ranks and reads the search scores for each spectrum.
+- **PIN** — The `Label` column identifies targets and decoys. Check the
+  [PIN input requirements](pin-format.md) for charge and retention-time formats.
 
-The PepXML parser extracts PSMs from the XML structure produced by search engines (e.g., Comet, X!Tandem). For each PSM it extracts:
-
-- Spectrum metadata (scan number, spectrum ID, charge, retention time)
-- Mass values (experimental and calculated neutral mass)
-- Peptide sequence with modifications
-- Protein accessions
-- All search engine scores
-
-The parser preserves every `search_hit`, including its candidate rank, then computes the existing derived search features. Supported modifications are identified using the bundled AlphaBase table before feature generation. See [Original Features](features/original.md) for details.
-
-### PIN (Percolator Input)
-
-The PIN parser reads one tab-separated file per call. Numeric columns that are not recognized
-metadata are declared as rescoring features; non-numeric extra columns are skipped with a warning.
-Supported metadata, peptide, charge, and producer formats are listed in [PIN Input](pin-format.md).
-
-### PsmContainer
-
-Regardless of input format, parsing produces a `PsmContainer`: a small wrapper around one normalized PSM DataFrame plus an immutable tuple of feature column names.
-
-```python
-psms.df[["run", "scan", "rank", "sequence", "charge"]]
-psms.feature_columns
-```
-
-The identity of a physical spectrum is `run` plus `scan`; `rank` identifies competing candidates and is always a declared model feature. Multi-file combination is handled by the pipeline in the configured file order.
+When you combine runs, the same scan number can occur in several files.
+OptiMHC uses the run and scan number together to identify each spectrum.
 
 ## Stage 3: Feature Generation
 
-The pipeline iterates over the `featureGenerator` list from the configuration. For each entry, it:
+OptiMHC starts with the [original search features](features/original.md).
+Choose additional features in `featureGenerator` according to the data you
+have. For example, `Basic` uses peptide sequences, `DeepLC` needs measured
+retention times and `SpectralSimilarity` needs an mzML file for each run.
 
-1. Instantiates the feature class by name.
-2. Calls `generate_features()`, which returns a DataFrame.
-3. Attaches explicitly named numeric columns with `add_features(..., on=..., columns=...)` using a PSM key such as `psm_id`, `run` plus `scan`, or `sequence`.
-
-After all generators have run, the PsmContainer holds the complete feature matrix. The pipeline
-also keeps a dictionary from `Original` and each generator name to its output columns. This
-dictionary is not stored in the PsmContainer.
-
-Available generators are documented in detail in the [Features](features/index.md) section:
-
-| Feature            | Typical PSM join key |
-| ------------------ | -------------------------- |
-| Basic              | `psm_id`                   |
-| SpectralSimilarity | `psm_id`                   |
-| DeepLC             | `psm_id`                   |
-| OverlappingPeptide | `sequence`                 |
-| PWM                | `sequence`                 |
-| MHCflurry          | `sequence`                 |
-| NetMHCpan          | `sequence`                 |
-| NetMHCIIpan        | `sequence`                 |
+See the [feature overview](features/index.md) for the evidence each generator
+adds to rescoring.
 
 ## Stage 4: Rescoring
 
-Rescoring uses the [mokapot](https://mokapot.readthedocs.io/) framework. The pipeline:
+[Mokapot](https://mokapot.readthedocs.io/) uses three-fold cross-validation
+to score each candidate with a model trained on other spectra. Candidates
+for the same spectrum compete with one another. When you combine runs,
+Mokapot estimates confidence jointly across the runs.
 
-1. **Builds a mokapot dataset** — the same PIN DataFrame is used for in-process rescoring and PIN serialization. Mokapot groups candidates by `filename` (`run`) plus `ScanNr` (`scan`), while rank remains a feature.
-2. **Trains a model** — `mokapot.brew()` performs semi-supervised learning with 3-fold cross-validation:
-   - Trains the model on the training fold.
-   - Scores PSMs in the test fold.
-   - Repeats for all folds.
-3. **Assigns q-values** using target-decoy competition at the specified `testFDR`. The configured integer seed (default `1`) is passed to the model and `mokapot.brew`.
+The default model is `Percolator`. You can also choose `XGBoost` or
+`RandomForest` under [`rescore.model`](../getting-started/configuration.md#rescoring).
 
-### Available Models
-
-| Model            | Description                                                                                                                                                                       |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Percolator**   | Linear SVM (default). Fast and robust. Uses `mokapot.PercolatorModel`.                                                                                                            |
-| **XGBoost**      | Gradient-boosted trees. Hyperparameters tuned via `GridSearchCV` (3-fold CV, ROC-AUC). Searches over `scale_pos_weight`, `max_depth`, `min_child_weight`, `gamma`.                |
-| **RandomForest** | Random forest classifier. Hyperparameters tuned via `GridSearchCV` (3-fold CV, ROC-AUC). Searches over `class_weight`, `max_depth`, `min_samples_split`, `min_impurity_decrease`. |
+Use the q-values in the results table that matches your question. For example,
+to report peptides at a 1% false discovery rate, filter the peptide table
+to `mokapot q-value` ≤ `0.01`. For individual spectrum matches, apply that
+threshold to the PSM table.
 
 ## Stage 5: Output & Visualization
 
@@ -146,11 +74,10 @@ When `visualization: true`, the pipeline produces:
 
 ## Experiment Mode
 
-Experiment mode (`optimhc experiment --config ...`) shares stages 1–3 with the standard pipeline but then runs multiple rescoring experiments in parallel. Each experiment normally selects complete generator categories through `source`; advanced experiments may instead select exact DataFrame columns through `features`. An experiment cannot use both.
+Use `optimhc experiment --config experiment_example.yaml` to compare feature
+sets or models on the same candidate PSMs. OptiMHC calculates the features
+once and writes each experiment's results to a separate directory.
 
-This is useful for:
-
-- **Ablation studies** — measuring the contribution of each feature group.
-- **Model comparison** — comparing Percolator vs. XGBoost vs. RandomForest on the same data.
-
-Each experiment runs in its own process and writes results to a separate subdirectory. A shared PIN file and feature correlation plot are generated once for the full feature set.
+Use `source` to select whole feature groups or `features` to select individual
+columns. Choose one per experiment. The [experiment example](examples.md#experiment-mode)
+compares the original search features with a larger feature set.

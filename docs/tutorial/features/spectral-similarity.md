@@ -1,8 +1,37 @@
 # Spectral Similarity
 
-The **SpectralSimilarity** feature (`name: SpectralSimilarity`) compares experimentally observed MS2 spectra against theoretical spectra predicted by a deep learning model served via [Koina](https://koina.proteomicsdb.org/). Koina is an open-source, web-accessible model repository that democratizes access to machine learning models for proteomics research, enabling remote execution of prediction models via standard HTTP/S requests without requiring specialized hardware ([Lautenbacher *et al.*, Nature Communications, 2025](https://doi.org/10.1038/s41467-025-64870-5)). The similarity between observed and predicted fragmentation patterns is a powerful indicator of correct peptide-spectrum matches.
+`SpectralSimilarity` compares each observed MS/MS spectrum with the spectrum
+predicted for its candidate peptide. OptiMHC uses [Koina](https://koina.proteomicsdb.org/)
+for prediction and adds eight features to the rescoring model.
 
-**Source name:** `SpectralSimilarity`
+## Configuration
+
+Put one mzML file per acquisition run in `mzmlDir`. The file name must match
+the run name. For example, a run named `sample_01` needs `sample_01.mzML`.
+
+Add this entry to your pipeline configuration. Set `instrument` and
+`collisionEnergy` to match your acquisition settings.
+
+```yaml
+featureGenerator:
+  - name: SpectralSimilarity
+    params:
+      mzmlDir: ../data               # Directory containing mzML files
+      model: AlphaPeptDeep_ms2_generic # Koina prediction model
+      collisionEnergy: 28            # Collision energy for prediction
+      instrument: QE                 # Instrument type for prediction
+      tolerance: 20                  # Peak matching tolerance in ppm
+      numTopPeaks: 36                # Number of top peaks to compare
+      url: koina.wilhelmlab.org:443  # Koina server gRPC endpoint
+```
+
+!!! warning "Remote prediction"
+    OptiMHC sends peptide sequences, modifications, precursor charges and
+    prediction settings to the configured server. If these inputs must stay
+    local, use a [self-hosted Koina server](https://github.com/wilhelm-lab/koina).
+
+The public endpoint uses SSL by default. For a local server running without
+TLS, set `url: 127.0.0.1:8500` and `ssl: false`.
 
 ## Output Columns
 
@@ -21,13 +50,13 @@ The **SpectralSimilarity** feature (`name: SpectralSimilarity`) compares experim
 
 ### Step 1: Spectrum Extraction
 
-Experimental MS2 spectra are extracted from mzML files. Each PSM `run` resolves to `<mzmlDir>/<run>.mzML`, and `scan` selects the spectrum. The m/z and intensity arrays are sorted by m/z.
+OptiMHC uses the scan number to find the observed MS/MS spectrum in the run's mzML file.
 
 ### Step 2: Theoretical Spectrum Prediction
 
-The parsed peptide sequence, modifications, and charge are converted to ProForma and sent to a
-Koina server. Koina returns predicted fragment ion m/z values and intensities using the selected
-model (for example, `AlphaPeptDeep_ms2_generic`).
+The selected model predicts fragment ion m/z values and intensities for
+each candidate peptide and precursor charge. For details on Koina, see
+[Lautenbacher *et al.* (2025)](https://doi.org/10.1038/s41467-025-64870-5).
 
 ### Step 3: Peak Alignment
 
@@ -128,30 +157,3 @@ The numerator is related to the Jensen-Shannon divergence. Dividing by \( \ln 4 
 
 - **`predicted_seen_nonzero`** — the number of predicted peaks (with intensity > 0) that have a matched experimental peak with intensity > 0.
 - **`predicted_not_seen`** — the number of predicted peaks (with intensity > 0) that have no matching experimental peak (aligned intensity = 0).
-
-## Configuration
-
-```yaml
-featureGenerator:
-  - name: SpectralSimilarity
-    params:
-      mzmlDir: ../data               # Directory containing mzML files
-      model: AlphaPeptDeep_ms2_generic # Koina prediction model
-      collisionEnergy: 28            # Collision energy for prediction
-      instrument: QE                 # Instrument type for prediction
-      tolerance: 20                  # Peak matching tolerance in ppm
-      numTopPeaks: 36                # Number of top peaks to compare
-      url: koina.wilhelmlab.org:443  # Koina server gRPC endpoint
-```
-
-!!! note
-    The public endpoint uses SSL by default. For a local Koina/Triton server,
-    set `url: 127.0.0.1:8500` and `ssl: false`.
-
-!!! warning "Remote prediction"
-    This feature sends peptide prediction inputs to the configured Koina
-    server. Use a self-hosted endpoint when those inputs must remain local.
-
-## Requirements
-
-This feature requires access to a **Koina server** — either the [public endpoint](https://koina.proteomicsdb.org/) or a self-hosted [Triton Inference Server](https://github.com/wilhelm-lab/koina).

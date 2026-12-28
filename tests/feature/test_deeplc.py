@@ -1,11 +1,7 @@
-import importlib
-import sys
-from types import ModuleType
-from unittest.mock import patch
-
 import numpy as np
 import pandas as pd
 
+from optimhc.feature import deeplc
 from optimhc.psm_container import PsmContainer
 
 
@@ -25,14 +21,8 @@ class RecordingDeepLC:
         return np.full(len(seq_df), self.calibrated_rt)
 
 
-deeplc_stub = ModuleType("deeplc")
-deeplc_stub.DeepLC = RecordingDeepLC
-with patch.dict(sys.modules, {"deeplc": deeplc_stub}):
-    deeplc_module = importlib.import_module("optimhc.feature.deeplc")
-DeepLCFeatureGenerator = deeplc_module.DeepLCFeatureGenerator
-
-
-def test_deeplc_calibrates_and_predicts_each_acquisition_run_separately():
+def test_deeplc_calibrates_and_predicts_each_acquisition_run_separately(monkeypatch):
+    monkeypatch.setattr(deeplc, "DeepLC", RecordingDeepLC)
     RecordingDeepLC.calibration_calls = []
     RecordingDeepLC.prediction_calls = []
     psms = PsmContainer(
@@ -54,7 +44,7 @@ def test_deeplc_calibrates_and_predicts_each_acquisition_run_separately():
         ),
         feature_columns=("search_score",),
     )
-    generator = DeepLCFeatureGenerator(
+    generator = deeplc.DeepLCFeatureGenerator(
         psms,
         calibration_criteria_column="search_score",
         calibration_set_size=1,
