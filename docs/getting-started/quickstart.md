@@ -1,10 +1,13 @@
 # Quick Start
 
-This guide walks you through running your first OptiMHC rescoring pipeline.
+Rescore an HLA-I pepXML file using Basic descriptors, Context scores and motif
+scores. This example runs locally with the matrices included in OptiMHC.
 
 ## 1. Prepare a Configuration File
 
-Create a YAML file (e.g., `my_config.yaml`) that describes your input data and desired features:
+Save the following as `my_config.yaml`. Replace the input path, set
+`decoyPrefix` to match your search database and list the HLA alleles
+in your sample. The example uses `HLA-A*02:01`.
 
 ```yaml
 experimentName: my_first_run
@@ -32,30 +35,20 @@ rescore:
   model: Percolator
 ```
 
-!!! tip
-    Start with lightweight features like **Basic**, **OverlappingPeptide**, and **PWM** — they require no external setup. You can add more features (SpectralSimilarity, DeepLC, MHCflurry, NetMHCpan) later.
-
 ## 2. Run the Pipeline
+
+From the directory containing `my_config.yaml`, run
 
 ```bash
 optimhc pipeline --config my_config.yaml
 ```
 
-Or pass options directly on the command line:
-
-```bash
-optimhc pipeline \
-  --inputType pepxml \
-  --inputFile path/to/search_results.pep.xml \
-  --outputDir ./results \
-  --allele HLA-A*02:01 \
-  --model Percolator \
-  --testFDR 0.01
-```
-
 ## 3. Inspect the Output
 
-After a successful run with the default output settings, the principal output files include:
+Open `results/my_first_run/optimhc.mokapot.peptides.txt` to see peptide-level
+results. For a 1% peptide-level false discovery rate, keep rows with
+`mokapot q-value` at or below `0.01`. To inspect individual peptide–spectrum
+matches (PSMs), open `optimhc.mokapot.psms.txt`.
 
 ```
 results/

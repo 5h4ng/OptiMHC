@@ -17,18 +17,9 @@ Use the exact generator names in the YAML `featureGenerator` list. The evidence 
 
 In [experiment mode](../examples.md#experiment-mode), `Original` selects the input features. Each generator supplies a feature group with its own name. Setting `overlappingScore` also makes the `ContigFeatures` group available.
 
-## Feature Architecture
+## Missing Scores
 
-Feature generators inherit from `BaseFeatureGenerator` and share these methods and properties.
-
-- **`feature_columns`** — the list of output column names.
-- **`feature_groups(name)`** — the experiment category and columns exposed by the generator.
-- **`id_column`** — the identifiers in the generator's output.
-- **`generate_features()`** — computes and returns a DataFrame of features.
-- **`apply(psms)`** — attaches the declared features using the appropriate PSM or sequence keys.
-
-The pipeline calls `apply(psms)` and checks that the added columns match the declared groups. A group name must be unique within an analysis.
-
-## Missing Value Handling
-
-Several generators fill missing values with the median of the available values in that column, for example when a peptide length lacks a motif matrix. Each generator handles its own missing values. `PsmContainer.add_features` rejects non-finite values, including a missing median when no values are available.
+Some generators fill a missing score with the median of the available scores
+in that column. For example, this can happen when a motif matrix is unavailable
+for a particular peptide length. If the entire column is missing, OptiMHC
+cannot calculate a median and stops before rescoring.
