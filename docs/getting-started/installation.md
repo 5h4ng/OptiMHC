@@ -2,7 +2,8 @@
 
 ## Requirements
 
-- Python >= 3.10, < 3.13
+Use Python 3.11 or 3.12. If you are upgrading from Python 3.10, create a
+new environment with a supported Python version before installing OptiMHC.
 
 ## Install from Source
 

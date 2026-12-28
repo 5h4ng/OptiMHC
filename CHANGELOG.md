@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Breaking
+
+- OptiMHC now requires Python 3.11 or 3.12. If you use Python 3.10, create a
+  new environment with a supported Python version and reinstall OptiMHC.
+
+### Security
+
+- Updated lxml for safer pepXML parsing and refreshed locked dependencies,
+  including Pillow, Keras, filelock and virtualenv.
+
 ### Added
 
 - Preview and prepare patch, minor and major releases with `scripts/bump_version.py`.
