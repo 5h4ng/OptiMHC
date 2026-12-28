@@ -33,15 +33,36 @@ def binding_generator(request, monkeypatch):
     return generator, predict
 
 
-def test_binding_joins_lowest_percentile_rank_to_each_psm(binding_generator, rescoring_candidates):
+@pytest.fixture
+def binding_candidates() -> PsmContainer:
+    # The same sequence occurs in two runs. The first spectrum also has a competing decoy.
+    frame = pd.DataFrame(
+        {
+            "psm_id": [12, 15, 3],
+            "run": ["run_a", "run_a", "run_b"],
+            "scan": [10, 10, 10],
+            "rank": [1, 2, 1],
+            "sequence": ["PEPTIDEAK", "PEPTIDECK", "PEPTIDEAK"],
+            "mods": "",
+            "mod_sites": "",
+            "charge": [2, 2, 3],
+            "proteins": ["P1", "DECOY_P2", "P1"],
+            "is_decoy": [False, True, False],
+        }
+    )
+    return PsmContainer(frame)
+
+
+def test_binding_joins_lowest_percentile_rank_to_each_psm(binding_generator, binding_candidates):
     generator, predict = binding_generator
-    psms = PsmContainer(rescoring_candidates.df.iloc[:3].copy())
+    psms = binding_candidates
     config = {"allele": ["A", "B"], "removePreNxtAA": False, "numProcesses": 1}
     binding = generator.from_config(psms, config, {})
     binding.apply(psms)
 
     assert sorted(predict.call_args.args[0]) == ["PEPTIDEAK", "PEPTIDECK"]
-    assert psms.df["psm_id"].tolist() == [0, 1, 2]
+    assert psms.df["psm_id"].tolist() == [12, 15, 3]
+    assert psms.df["is_decoy"].tolist() == [False, True, False]
     assert psms.df[binding.feature_columns].values.tolist() == [
         [0.8, 20.0, 1.0],
         [0.4, 80.0, 3.0],
