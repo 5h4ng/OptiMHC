@@ -81,10 +81,10 @@ results/
         └── BA.parquet                    # Best binding prediction per peptide and predictor
 ```
 
-See [Binding Affinity Score](../tutorial/features/binding-affinity.md#binding-affinity-intermediate-results) for the schema and generation method.
+See [HLA binding and presentation predictions](../tutorial/features/binding-affinity.md#binding-affinity-intermediate-results) for the schema and generation method.
 
 ## What's Next?
 
-- See [Examples](../tutorial/examples.md) for complete Class I, Class II, and experiment-mode configurations
+- See [Examples](../tutorial/examples.md) for complete HLA-I, HLA-II and experiment-mode configurations
 - Read [Pipeline Workflow](../tutorial/workflow.md) for a detailed explanation of each pipeline step
 - Explore [Features](../tutorial/features/index.md) to understand what each feature computes

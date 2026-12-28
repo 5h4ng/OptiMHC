@@ -1,31 +1,33 @@
 # Features Overview
 
-OptiMHC uses a modular feature generation system. Each feature computes a set of scoring columns that are added to the PSM data before rescoring. By combining features from multiple orthogonal sources, the rescoring model can better distinguish true peptide identifications from false ones.
+OptiMHC starts with the [original search features](original.md) in each candidate peptide–spectrum match (PSM). The optional [Basic](basic.md) generator adds five descriptors of peptide length and composition. Additional generators contribute three classes of evidence.
+
+## Evidence and feature generators
+
+Use the exact generator names in the YAML `featureGenerator` list. The evidence classes below explain what each generator measures.
+
+| Evidence | Generator | Rescoring features |
+| --- | --- | --- |
+| LC–MS/MS | [`SpectralSimilarity`](spectral-similarity.md) | Eight measures comparing experimental and predicted MS/MS spectra |
+| LC–MS/MS | [`DeepLC`](rt-deviation.md) | Five retention-time features, including signed and absolute deviations |
+| Presentation | [`NetMHCpan`, `NetMHCIIpan`](binding-affinity.md) | Binding score, affinity and percentile rank for the selected HLA allele |
+| Presentation | [`MHCflurry`](binding-affinity.md) | Affinity, processing score, presentation score and presentation percentile |
+| Presentation | [`PWM`](pwm.md) | Allele-specific motif scores for the full peptide and anchors (HLA-I) or the binding core and flanks (HLA-II) |
+| Context | [`OverlappingPeptide`](overlapping.md) | Four contig descriptors plus two optional aggregates per selected score column |
+
+In [experiment mode](../examples.md#experiment-mode), `Original` selects the input features. Each generator supplies a feature group with its own name. Setting `overlappingScore` also makes the `ContigFeatures` group available.
 
 ## Feature Architecture
 
-All features inherit from `BaseFeatureGenerator` and implement a common interface:
+Feature generators inherit from `BaseFeatureGenerator` and share these methods and properties.
 
 - **`feature_columns`** — the list of output column names.
 - **`feature_groups(name)`** — the experiment category and columns exposed by the generator.
-- **`id_column`** — the key column(s) used to merge features back into the PsmContainer.
+- **`id_column`** — the identifiers in the generator's output.
 - **`generate_features()`** — computes and returns a DataFrame of features.
+- **`apply(psms)`** — attaches the declared features using the appropriate PSM or sequence keys.
 
-Features are configured in the YAML file as a list of `{name, params}` entries. The pipeline instantiates each feature, calls `generate_features()`, and merges the result into the PsmContainer.
-The same declaration builds a run-local feature manifest, allowing experiment YAML to select a
-generator name without listing all of its output columns.
-
-## Feature Categories
-
-| Category | Name | Columns | Description |
-|---|---|---|---|
-| [Original Features](original.md) | PepXML / PIN parser | Variable | Search engine scores and derived mass/ion features |
-| [Basic Features](basic.md) | `Basic` | 5 | Peptide sequence properties (length, entropy, AA composition) |
-| [Spectral Similarity](spectral-similarity.md) | `SpectralSimilarity` | 8 | Similarity between experimental and predicted spectra |
-| [Retention Time Deviation](rt-deviation.md) | `DeepLC` | 5 | Deviation between observed and predicted retention time |
-| [Binding Affinity](binding-affinity.md) | `NetMHCpan`, `NetMHCIIpan`, `MHCflurry` | 3–4 per tool | MHC binding affinity predictions |
-| [PWM Score](pwm.md) | `PWM` | 1–3 per allele | Position weight matrix binding score |
-| [Overlapping Peptide Score](overlapping.md) | `OverlappingPeptide` | 4 | Graph-based peptide overlap and contig assembly features |
+The pipeline calls `apply(psms)` and checks that the added columns match the declared groups. A group name must be unique within an analysis.
 
 ## Peptide representation
 
@@ -34,8 +36,8 @@ generators. Modifications and their positions are stored separately for features
 that need them.
 
 ??? note "Selenocysteine (U) handling"
-    Selenocysteine (`U`) is an extremely rare amino acid that most prediction tools do not support. During preprocessing, `U` is automatically replaced with cysteine (`C`) to ensure compatibility with external tools such as Koina, DeepLC, MHCflurry, NetMHCpan, and the PWM scoring matrices.
+    `PWM`, `OverlappingPeptide`, `SpectralSimilarity`, `MHCflurry`, `NetMHCpan` and `NetMHCIIpan` substitute cysteine (`C`) for selenocysteine (`U`) during their own preprocessing. The canonical PSM sequence stays unchanged.
 
 ## Missing Value Handling
 
-When a feature cannot be computed for a PSM (e.g., peptide length outside the supported range for a binding predictor), the missing values are filled with the **median** of the successfully computed values for that column. This ensures no NaN values propagate to the rescoring model.
+Several generators fill missing values with the median of the available values in that column, for example when a peptide length lacks a motif matrix. Each generator handles its own missing values. `PsmContainer.add_features` rejects non-finite values, including a missing median when no values are available.

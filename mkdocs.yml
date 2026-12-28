@@ -1,5 +1,5 @@
 site_name: OptiMHC
-site_description: A high-performance rescoring pipeline for immunopeptidomics data to significantly enhance peptide identification performance
+site_description: OptiMHC rescores peptide–spectrum matches for HLA-bound peptide identification in immunopeptidomics data.
 site_author: Zixiang Shang
 repo_url: https://github.com/5h4ng/OptiMHC
 repo_name: 5h4ng/OptiMHC
@@ -82,9 +82,9 @@ nav:
       - Basic Features: tutorial/features/basic.md
       - Spectral Similarity: tutorial/features/spectral-similarity.md
       - Retention Time Deviation: tutorial/features/rt-deviation.md
-      - Binding Affinity: tutorial/features/binding-affinity.md
-      - PWM Score: tutorial/features/pwm.md
-      - Overlapping Peptide Score: tutorial/features/overlapping.md
+      - HLA Binding and Presentation Predictions: tutorial/features/binding-affinity.md
+      - Motif Scores: tutorial/features/pwm.md
+      - Context Scores: tutorial/features/overlapping.md
   - API Reference:
     - Overview: api/index.md
     - Core: api/core.md

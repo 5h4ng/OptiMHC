@@ -8,9 +8,13 @@
   </a>
 </div>
 
-**An optimized rescoring pipeline for immunopeptidomics data that significantly enhances peptide identification performance.**
+OptiMHC rescores candidate peptide–spectrum matches (PSMs) to identify HLA-bound peptides in immunopeptidomics data. It reads pepXML or PIN files and uses Mokapot to estimate confidence at the PSM and peptide levels.
 
-OptiMHC integrates multiple features with machine learning-based rescoring to maximize the number of confidently identified peptides from mass spectrometry experiments.
+You can combine search-engine features and Basic sequence descriptors with three classes of [evidence](tutorial/features/index.md).
+
+- **LC–MS/MS evidence** compares predicted and observed spectra and retention times.
+- **Presentation evidence** assesses how well a peptide matches the sample's HLA alleles using binding predictions and motif scores.
+- **Context evidence** captures relationships among candidate peptides through sequence overlaps.
 
 ## Getting Started
 

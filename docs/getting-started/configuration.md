@@ -33,7 +33,7 @@ optimhc pipeline --config config.yaml
 | `keepIntermediate` | Boolean | `true` | Write supported intermediate prediction tables. |
 | `toFlashLFQ` | Boolean | `true` | Write peptides passing `rescore.testFDR` in FlashLFQ format. |
 | `retentionTimeColumn` | String | Auto-detected | PIN column containing retention time. |
-| `allele` | List | `[]` | Alleles used by binding-affinity and PWM features. |
+| `allele` | List | `[]` | HLA alleles used for binding predictions and motif scores. |
 | `featureGenerator` | List | Not set | Feature generators and their parameters. |
 | `rescore` | Mapping | See below | Mokapot model and FDR settings. |
 
@@ -68,8 +68,8 @@ For `SpectralSimilarity`, each PSM run must have a matching mzML file at
 
 ## Alleles
 
-Define all alleles once at the top level. The configured PWM and
-binding-affinity generators reuse this list.
+Define the sample's HLA alleles once at the top level. The configured
+predictors and the `PWM` motif generator reuse this list.
 
 ```yaml
 allele:
@@ -78,7 +78,7 @@ allele:
   - HLA-C*07:02
 ```
 
-Use standard HLA names. PWM also requires a matching bundled matrix. External
+Use standard HLA names. `PWM` also requires a matching bundled matrix. External
 predictors validate alleles against their own supported lists.
 
 ## Feature generators

@@ -75,15 +75,15 @@ psms.df[["run", "scan", "rank", "sequence", "charge"]]
 psms.feature_columns
 ```
 
-The identity of a physical spectrum is `run` plus `scan`; `rank` identifies competing candidates and is always a declared model feature. Multi-file combination is handled by the pipeline in the configured file order.
+The pair `(run, scan)` identifies a physical spectrum. The pipeline combines files in the configured order and assigns a unique `psm_id` to each candidate in the combined table. The search-engine `rank` is a model feature. Candidates for the same spectrum can share a rank.
 
 ## Stage 3: Feature Generation
 
 The pipeline iterates over the `featureGenerator` list from the configuration. For each entry, it:
 
 1. Instantiates the feature class by name.
-2. Calls `generate_features()`, which returns a DataFrame.
-3. Attaches explicitly named numeric columns with `add_features(..., on=..., columns=...)` using a PSM key such as `psm_id`, `run` plus `scan`, or `sequence`.
+2. Calls the generator's `apply(psms)` method to compute and attach numeric columns through `add_features(..., on=..., columns=...)`.
+3. Checks that the new columns match the generator's declared feature groups.
 
 After all generators have run, the PsmContainer holds the complete feature matrix. The pipeline
 also keeps a dictionary from `Original` and each generator name to its output columns. This
@@ -96,7 +96,7 @@ Available generators are documented in detail in the [Features](features/index.m
 | Basic              | `psm_id`                   |
 | SpectralSimilarity | `psm_id`                   |
 | DeepLC             | `psm_id`                   |
-| OverlappingPeptide | `sequence`                 |
+| OverlappingPeptide | `sequence` for contig descriptors, `psm_id` for optional `ContigFeatures` |
 | PWM                | `sequence`                 |
 | MHCflurry          | `sequence`                 |
 | NetMHCpan          | `sequence`                 |
@@ -104,7 +104,7 @@ Available generators are documented in detail in the [Features](features/index.m
 
 ## Stage 4: Rescoring
 
-Rescoring uses the [mokapot](https://mokapot.readthedocs.io/) framework. The pipeline:
+OptiMHC uses [Mokapot](https://mokapot.readthedocs.io/) for semi-supervised rescoring. The default model implements the Percolator approach. In a multi-run analysis, the model estimates confidence jointly across acquisition runs. Candidates compete within each physical spectrum.
 
 1. **Builds a mokapot dataset** — the same PIN DataFrame is used for in-process rescoring and PIN serialization. Mokapot groups candidates by `filename` (`run`) plus `ScanNr` (`scan`), while rank remains a feature.
 2. **Trains a model** — `mokapot.brew()` performs semi-supervised learning with 3-fold cross-validation:
