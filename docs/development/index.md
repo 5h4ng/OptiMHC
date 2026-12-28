@@ -28,8 +28,22 @@ pip install pytest ruff pre-commit uv
 
 ## Running Tests
 
+CI runs Ruff and the fast test suite on Python 3.12. To run the same tests locally, use
+
 ```bash
-uv run pytest                              # All tests
+uv run pytest -q -m "not integration and not raw_data"
+```
+
+The CLI smoke test runs Basic features and Mokapot on synthetic input. Tests for
+Koina, NetMHCpan and NetMHCIIpan use simulated responses. When changing a predictor
+interface, check it locally with the real service or executable. Before a release,
+also run the fast suite on Python 3.10 and 3.11.
+
+For local data tests, set `OPTIMHC_TEST_DATA` to the fixture directory.
+
+```bash
+uv run pytest                              # Include available integration tests
+OPTIMHC_RUN_RAW_DATA=1 uv run pytest       # Also include the large mzML files
 uv run pytest tests/test_psm_container_contract.py  # Single file
 uv run pytest tests/ -k "test_config"      # Filter by name
 ```
