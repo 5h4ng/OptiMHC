@@ -104,10 +104,9 @@ S_N = \sum_{j=1}^{3} W^{(N)}_{a_j, j}, \quad
 S_C = \sum_{j=1}^{3} W^{(C)}_{a_j, j}
 \]
 
-### Preprocessing
+### Missing Scores
 
-- The feature uses the unmodified peptide sequence provided by the PSM reader.
-- Peptides for which no matching PWM is available (e.g., unsupported length for HLA-I) receive median-imputed values.
+If an HLA-I matrix is unavailable for a peptide's length, OptiMHC fills each missing score with the median of that score column.
 
 ## Configuration
 

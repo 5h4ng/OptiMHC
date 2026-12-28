@@ -17,9 +17,9 @@ In experiment mode, select `OverlappingPeptide` for these four descriptors. Sett
 
 ## Computation
 
-### Step 1: Preprocessing and Filtering
+### Step 1: Select Peptides
 
-OptiMHC removes modification annotations, treats `U` as `C` for this calculation and filters distinct sequences by length and sequence entropy.
+OptiMHC builds the network from distinct peptide sequences within the length range you set with `minLength` and `maxLength`.
 
 ### Step 2: Contained Peptides
 

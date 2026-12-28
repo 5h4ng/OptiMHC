@@ -35,6 +35,7 @@
 ::: optimhc.feature.pwm
     options:
       members: true
+      show_source: false
 
 ## MHCflurry
 

@@ -29,15 +29,6 @@ Feature generators inherit from `BaseFeatureGenerator` and share these methods a
 
 The pipeline calls `apply(psms)` and checks that the added columns match the declared groups. A group name must be unique within an analysis.
 
-## Peptide representation
-
-PIN and pepXML readers provide the unmodified peptide sequence to feature
-generators. Modifications and their positions are stored separately for features
-that need them.
-
-??? note "Selenocysteine (U) handling"
-    `PWM`, `OverlappingPeptide`, `SpectralSimilarity`, `MHCflurry`, `NetMHCpan` and `NetMHCIIpan` substitute cysteine (`C`) for selenocysteine (`U`) during their own preprocessing. The canonical PSM sequence stays unchanged.
-
 ## Missing Value Handling
 
 Several generators fill missing values with the median of the available values in that column, for example when a peptide length lacks a motif matrix. Each generator handles its own missing values. `PsmContainer.add_features` rejects non-finite values, including a missing median when no values are available.
