@@ -22,6 +22,10 @@
 
 - The Python package and CLI now read the version from installed package metadata.
 
+### Fixed
+
+- Wheel installations now include the HLA-I and HLA-II matrices used for motif scoring.
+
 ## 0.2.1 - 2026-08-29
 
 ### Fixed

@@ -61,7 +61,14 @@ where = ["."]
 include = ["optimhc*"]
 
 [tool.setuptools.package-data]
-optimhc = ["PWMs*", "constants/*.tsv", "constants/*.txt", "constants/*.md"]
+optimhc = [
+    "PWMs/I/*/L*",
+    "PWMs/II/*/*.txt",
+    "PWMs/II/*_flank_ppm",
+    "constants/*.tsv",
+    "constants/*.txt",
+    "constants/*.md",
+]
 
 [tool.ruff]
 exclude = ["docs"]
