@@ -77,6 +77,8 @@ When `visualization: true`, the pipeline produces:
 Use `optimhc experiment --config experiment_example.yaml` to compare feature
 sets or models on the same candidate PSMs. OptiMHC calculates the features
 once and writes each experiment's results to a separate directory.
+Set `visualization: false` to skip the shared correlation plot and each
+experiment's q-value and feature importance plots.
 
 Use `source` to select whole feature groups or `features` to select individual
 columns. Choose one per experiment. The [experiment example](examples.md#experiment-mode)

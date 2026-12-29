@@ -60,6 +60,8 @@
 
 ### Fixed
 
+- Experiment mode now honors `visualization: false` for both the shared
+  correlation plot and each experiment's result plots.
 - The temporary MS2 substitution of residue U with C preserves UniMod tags.
 - Repeated observations of one precursor no longer multiply predicted peak
   counts. Recompute spectral similarity features for affected PSMs.

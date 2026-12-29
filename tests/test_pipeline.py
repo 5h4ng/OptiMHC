@@ -42,3 +42,25 @@ toFlashLFQ: false
         results = pd.read_csv(output / f"optimhc.mokapot.{level}.txt", sep="\t")
         assert not results.empty
         assert results["mokapot q-value"].between(0, 1).all()
+
+
+def test_experiment_disables_plots_for_shared_features_and_worker(tmp_path, rescoring_candidates):
+    from optimhc.core.pipeline import Pipeline
+
+    write_pin(rescoring_candidates, tmp_path / "input.pin")
+    pipeline = Pipeline(
+        {
+            "inputType": "pin",
+            "inputFile": [str(tmp_path / "input.pin")],
+            "outputDir": str(tmp_path),
+            "rescore": {"trainFDR": 0.2, "testFDR": 0.2},
+            "experiments": [{"name": "search", "source": ["Original"]}],
+            "visualization": False,
+            "saveModels": False,
+            "toFlashLFQ": False,
+        }
+    )
+    pipeline.run_experiments()
+    output = tmp_path / "optimhc_experiment"
+    assert (output / "search" / "search.mokapot.psms.txt").is_file()
+    assert not list(output.rglob("figures"))
