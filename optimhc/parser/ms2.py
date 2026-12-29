@@ -38,10 +38,11 @@ def _check_charge(spectrum: dict[str, Any], charges: set[int], context: str) -> 
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"{context}: expected one precursor and one selected ion.") from exc
 
-    if "charge state" not in ion:
+    field = "raw charge state" if "raw charge state" in ion else "charge state"
+    if field not in ion:
         logger.warning("%s: measured charge absent, using each candidate's charge.", context)
         return
-    value = ion["charge state"]
+    value = ion[field]
     try:
         charge = int(value)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -70,9 +71,29 @@ def _peak_array(values: object, field: str, context: str) -> NDArray[np.float64]
     return np.asarray(peaks, dtype=np.float64)
 
 
+def _preserve_measurements(
+    reader: Any, info: dict[str, Any], params: list[Any]
+) -> tuple[dict[str, Any], list[Any]]:
+    """Keep Pyteomics from truncating fractional measurements to integers."""
+    return info, [
+        param._replace(name=f"raw {param.name}")
+        if param.name in {"ms level", "charge state"}
+        else param
+        for param in params
+    ]
+
+
 def _records(path: str) -> Iterator[dict[str, Any]]:
     try:
-        with mzml.read(path) as reader:
+        source = mzml.read(path)
+        # Apply the parameter hook only to this reader, before schema conversion.
+        source._element_handlers = {
+            **mzml.MzML._element_handlers,
+            "spectrum": _preserve_measurements,
+            "selectedIon": _preserve_measurements,
+            "referenceableParamGroup": _preserve_measurements,
+        }
+        with source as reader:
             yield from reader
     except Exception as exc:
         raise ValueError(f"{path}: cannot read mzML spectra: {exc}") from exc
@@ -96,7 +117,7 @@ def read_ms2_observations(
             if key in observations:
                 raise ValueError(f"{path}, scan {scan}: duplicate spectrum.")
             context = f"{path}, scan {scan}"
-            if spectrum.get("ms level") != 2:
+            if spectrum.get("raw ms level", spectrum.get("ms level")) != 2:
                 raise ValueError(f"{context}: expected MS level 2.")
             _check_charge(spectrum, scans[scan], context)
             mz = _peak_array(spectrum.get("m/z array"), "m/z", context)

@@ -194,8 +194,8 @@ The same scan number in another run identifies a separate spectrum.
 Before connecting to Koina or loading local weights, OptiMHC requires one MS2 record per requested
 scan, one precursor with one selected ion, and nonempty, finite m/z and
 intensity arrays of equal length. If the measured charge is absent, OptiMHC
-warns and uses each candidate's charge. A malformed charge or a disagreement
-with any candidate stops the analysis. A valid spectrum with no matching
+warns and uses each candidate's charge. A fractional MS level, a malformed
+charge or a disagreement with any candidate stops the analysis. A valid spectrum with no matching
 peaks yields zero matched peaks.
 
 ### Step 2: Theoretical Spectrum Prediction

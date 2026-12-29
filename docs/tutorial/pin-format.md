@@ -49,7 +49,9 @@ The reader accepts:
 Each row must select exactly one one-hot charge column. Sage's `z=2` through `z=6` columns and
 numeric `z=other` field are not currently supported.
 
-Input `Charge` or one-hot charge columns are also retained as rescoring features.
+A fractional `Charge` stops the analysis and reports the file and row.
+Integral values such as `2.0` are accepted. Input `Charge` or one-hot charge
+columns are also retained as rescoring features.
 
 ## Peptide and protein formats
 

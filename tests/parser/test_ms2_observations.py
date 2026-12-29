@@ -1,6 +1,8 @@
 """Exercise raw Pyteomics records before any scan or precursor reduction."""
 
+from base64 import b64encode
 from contextlib import nullcontext
+from struct import pack
 
 import pytest
 from pyteomics import mzml
@@ -119,3 +121,43 @@ def test_skip_unrelated_identifiers_and_read_a_scan_token_before_other_fields(re
     spectrum["id"] = "scan=10 other=1"
     observed = read([{"id": "index=99"}, spectrum])
     assert list(observed) == [("run_a.mzML", 10)]
+
+
+def _binary(name, accession, value):
+    encoded = b64encode(pack("<d", value)).decode()
+    return f"""<binaryDataArray encodedLength="{len(encoded)}">
+        <cvParam cvRef="MS" accession="MS:{accession}" name="{name}" value=""/>
+        <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+        <cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+        <binary>{encoded}</binary>
+    </binaryDataArray>"""
+
+
+@pytest.mark.parametrize(
+    ("level", "charge", "error"),
+    [("2", "2", None), ("2.5", "2", "MS level"), ("2", "2.5", "malformed.*charge")],
+)
+def test_mzml_numeric_fields_are_checked_before_integer_conversion(tmp_path, level, charge, error):
+    path = tmp_path / "run_a.mzML"
+    path.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0">
+  <run id="run"><spectrumList count="1">
+    <spectrum id="scan=10" index="0" defaultArrayLength="1">
+      <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="{level}"/>
+      <precursorList count="1"><precursor><selectedIonList count="1"><selectedIon>
+        <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="{charge}"/>
+      </selectedIon></selectedIonList></precursor></precursorList>
+      <binaryDataArrayList count="2">
+        {_binary("m/z array", "1000514", 100.0)}
+        {_binary("intensity array", "1000515", 20.0)}
+      </binaryDataArrayList>
+    </spectrum>
+  </spectrumList></run>
+</mzML>""")
+    candidates = [(str(path), 10, 2)]
+    if error:
+        with pytest.raises(ValueError, match=rf"run_a.*10.*{error}"):
+            read_ms2_observations(candidates)
+    else:
+        observed = read_ms2_observations(candidates)
+        assert observed[str(path), 10].mz.tolist() == [100.0]

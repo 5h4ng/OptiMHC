@@ -57,7 +57,7 @@ def read_pin(
     else:
         rank_values = pin[spec_id].map(_rank_from_spec_id).astype(int)
 
-    charge_values = _read_charge(pin)
+    charge_values = _read_charge(pin, path)
     pin_file_run = _normalize_run(path.stem)
 
     run_values = []
@@ -152,7 +152,7 @@ def _required_column(columns: dict[str, str], name: str) -> str:
         raise ValueError(f"Column '{name}' not found in PIN data.") from error
 
 
-def _read_charge(pin: pd.DataFrame) -> pd.Series:
+def _read_charge(pin: pd.DataFrame, source: str | Path = "PIN") -> pd.Series:
     """Read charge values from one integer column or one-hot columns.
 
     When one-hot columns are used, each row must select exactly one charge.
@@ -172,7 +172,12 @@ def _read_charge(pin: pd.DataFrame) -> pd.Series:
             charge_column = column
             break
     if charge_column is not None:
-        return pd.to_numeric(pin[charge_column], errors="raise").astype(int)
+        values = pd.to_numeric(pin[charge_column], errors="coerce")
+        invalid = values.mod(1).ne(0)
+        if invalid.any():
+            row = int(invalid.argmax()) + 2  # Include the header in the source line number.
+            raise ValueError(f"{source}, row {row}: {charge_column} must be an integer.")
+        return values.astype(int)
 
     charge_columns = {}
     for column in pin.columns:
