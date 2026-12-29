@@ -7,13 +7,13 @@ import numpy as np
 import pandas as pd
 
 from optimhc import utils
-from optimhc.core.ms2_config import resolve_mzml_dir
+from optimhc.core.ms2_config import KOINA_URL, resolve_ms2, validate_comparison
 from optimhc.feature.base_feature_generator import BaseFeatureGenerator
 from optimhc.feature.factory import feature_generator_factory
 from optimhc.feature.numba_utils import align_peaks, compute_similarity_features
 from optimhc.parser.ms2 import read_ms2_observations
-from optimhc.peptidoform import to_proforma
 from optimhc.prediction.koina import KoinaMS2Predictor, raw_predictions
+from optimhc.prediction.koina_inputs import render_candidates, validate_candidates
 from optimhc.prediction.ms2 import MS2Prediction, MS2Predictor, predict_candidates
 
 logger = logging.getLogger(__name__)
@@ -78,11 +78,12 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         fragmentation_types: List[str] = None,
         remove_pre_nxt_aa: bool = False,
         mod_dict: Optional[Dict[str, str]] = None,
-        url: str = "koina.wilhelmlab.org:443",
+        url: str = KOINA_URL,
         ssl: bool = True,
         top_n: int = 36,
         tolerance_ppm: float = 20,
     ):
+        validate_comparison(tolerance_ppm, top_n)
         self.spectrum_ids = spectrum_ids
         self.peptides = peptides
         self.charges = charges
@@ -137,6 +138,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         ):
             if values is not None:
                 self._precursors[field] = values
+        validate_candidates(self._precursors, model_type)
         logger.info(f"Received {len(self.df)} PSMs for spectral similarity feature generation")
 
     @property
@@ -668,47 +670,30 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
 
     @classmethod
     def from_config(cls, psms, config, params):
-        mzml_dir = resolve_mzml_dir(config, params)
-        mz_file_paths = [os.path.join(mzml_dir, f"{run}.mzML") for run in psms.df["run"]]
-        mod_dict = config.get("modificationMap", None)
-        if mod_dict == {}:
-            mod_dict = None
-
-        model_type = params.get("model", None)
-        if model_type is None:
-            raise ValueError("Model type is required for SpectralSimilarity feature generator.")
-
+        settings = resolve_ms2(config, params)
+        mz_file_paths = [os.path.join(settings.directory, f"{run}.mzML") for run in psms.df["run"]]
+        mod_dict = config.get("modificationMap")
         n = len(psms)
-        collision_energy = params.get("collisionEnergy", None)
-        instrument = params.get("instrument", None)
-        fragmentation_type = params.get("fragmentationType", None)
-
         generator = cls(
             spectrum_ids=psms.df["psm_id"].tolist(),
-            peptides=[
-                to_proforma(sequence, mods, sites)
-                for sequence, mods, sites in zip(
-                    psms.df["sequence"], psms.df["mods"], psms.df["mod_sites"]
-                )
-            ],
+            peptides=render_candidates(psms.df),
             charges=psms.df["charge"].tolist(),
             scan_ids=psms.df["scan"].tolist(),
             mz_file_paths=mz_file_paths,
-            model_type=model_type,
-            collision_energies=[collision_energy] * n if collision_energy else None,
-            instruments=[instrument] * n if instrument else None,
-            fragmentation_types=[fragmentation_type] * n if fragmentation_type else None,
-            remove_pre_nxt_aa=config["removePreNxtAA"],
+            model_type=settings.model,
+            collision_energies=[settings.nce] * n if settings.nce is not None else None,
+            instruments=[settings.instrument] * n if settings.instrument else None,
+            fragmentation_types=[settings.fragmentation] * n if settings.fragmentation else None,
+            remove_pre_nxt_aa=config.get("removePreNxtAA", False),
             mod_dict=mod_dict,
-            url=params.get("url"),
-            ssl=params.get("ssl", True),
+            url=settings.url,
+            ssl=settings.ssl,
             top_n=params.get("numTopPeaks", 36),
             tolerance_ppm=params.get("tolerance", 20),
         )
 
         # Legacy substitutions can change the rendered peptidoform used for sharing.
-        if mod_dict:
-            generator._precursors["model_peptide"] = generator.df["processed_peptide"]
+        generator._precursors["model_peptide"] = generator.df["processed_peptide"]
         generator._precursors["sequence"] = psms.df["sequence"].str.replace("U", "C").to_numpy()
         generator._precursors["mods"] = psms.df["mods"].to_numpy()
         generator._precursors["mod_sites"] = psms.df["mod_sites"].to_numpy()

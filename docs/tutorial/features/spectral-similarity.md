@@ -15,15 +15,17 @@ OptiMHC does not use acquisition energy in eV from mzML as prediction NCE.
 
 ```yaml
 mzmlDir: ../data
+prediction:
+  ms2:
+    backend: koina
+    model: AlphaPeptDeep_ms2_generic
+    instrument: QE
+    collisionEnergy: 28
 featureGenerator:
   - name: SpectralSimilarity
     params:
-      model: AlphaPeptDeep_ms2_generic # Koina prediction model
-      collisionEnergy: 28            # Collision energy for prediction
-      instrument: QE                 # Instrument type for prediction
-      tolerance: 20                  # Peak matching tolerance in ppm
-      numTopPeaks: 36                # Number of top peaks to compare
-      url: koina.wilhelmlab.org:443  # Koina server gRPC endpoint
+      tolerance: 20      # Peak matching tolerance in ppm
+      numTopPeaks: 36    # Number of top peaks to compare
 ```
 
 !!! warning "Remote prediction"
@@ -31,15 +33,38 @@ featureGenerator:
     prediction settings to the configured server. If these inputs must stay
     local, use a [self-hosted Koina server](https://github.com/wilhelm-lab/koina).
 
-The public endpoint uses SSL by default. For a local server running without
-TLS, set `url: 127.0.0.1:8500` and `ssl: false`.
+Koina defaults to `koina.wilhelmlab.org:443` with TLS. For a self-hosted
+server running without TLS, set `url: 127.0.0.1:8500` and `ssl: false`
+under `prediction.ms2`. Supply only the host and port. OptiMHC logs the
+endpoint and TLS setting before connecting. Measured spectra stay on
+your machine.
+
+The generic Koina model requires one numeric prediction NCE and an instrument
+(`QE`, `Lumos`, `timsTOF` or `SciexTOF`, case-insensitive). Before connecting,
+OptiMHC checks every candidate for a positive integer charge, at least two
+supported residues and compatible UniMod tags at their specified sites.
+It checks the server's tensor declarations before sending any candidate.
+A failed selection or prediction stops the analysis.
 
 ## Migrating existing analyses
 
-During 0.x, you can move `SpectralSimilarity.params.mzmlDir` to the top
-level without changing any model settings. Remove the nested key when
-you move it. OptiMHC rejects duplicate declarations even when the paths
-match. Python callers can still pass `mz_file_paths` directly.
+During 0.x, you can migrate the directory and model in either order.
+
+1. Move only `SpectralSimilarity.params.mzmlDir` to the top level. Keep
+   your existing model settings. Python callers can still pass
+   `mz_file_paths` directly.
+2. For the generic model, move `model`, `instrument`, `collisionEnergy`
+   and any `url` and `ssl` settings together into `prediction.ms2`.
+   Add `backend: koina` as above. Keep `tolerance` and `numTopPeaks` under
+   `SpectralSimilarity.params`. Their defaults are 20 ppm and 36 peaks.
+
+Remove each old key when moving it. OptiMHC rejects mixed model settings
+and duplicate directories even when the values agree. For a custom Koina
+model, keep the model settings under `SpectralSimilarity.params` and omit
+`prediction.ms2`. Depending on the model, Koina may also receive
+`fragmentationType`. A nonempty `modificationMap` requires this legacy
+configuration. Review its substitutions before switching. An empty or
+null map has no effect.
 
 Recompute spectral similarity features if a precursor occurred more than
 once. Earlier versions could count the same predicted peaks multiple times.

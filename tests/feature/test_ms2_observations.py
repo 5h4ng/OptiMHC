@@ -1,7 +1,7 @@
 """Measured spectra are validated before any MS2 prediction."""
 
 from pathlib import Path
-from unittest.mock import Mock, create_autospec
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -10,21 +10,6 @@ from pyteomics import mzml
 from optimhc.core.config import Config
 from optimhc.core.feature_generation import generate_features
 from optimhc.core.pipeline import Pipeline
-from optimhc.prediction import koina as transport
-
-
-@pytest.fixture
-def koina(monkeypatch):
-    client = create_autospec(transport.Koina)
-    monkeypatch.setattr(transport, "Koina", client)
-    client.return_value.client = Mock()
-    client.return_value.model_inputs = dict.fromkeys(["peptide_sequences", "precursor_charges"])
-    client.return_value.batchsize = 32
-    client.return_value.predict.side_effect = lambda batch, **kwargs: {
-        "mz": [[100.0, 200.0]] * len(batch),
-        "intensities": [[1.0, 0.3]] * len(batch),
-    }
-    return client
 
 
 @pytest.fixture
@@ -168,4 +153,238 @@ def test_python_factory_rejects_unsupported_backend_before_legacy_dispatch(analy
     params = config["featureGenerator"][0]["params"]
     with pytest.raises(ValueError, match=r"prediction.ms2"):
         SpectralSimilarityFeatureGenerator.from_config(psms, config, params)
+    koina.assert_not_called()
+
+
+def test_local_selection_rejects_legacy_model_before_dispatch(analysis, koina):
+    analysis["prediction"] = {
+        "ms2": {
+            "backend": "alphapeptdeep",
+            "model": "generic",
+            "instrument": "QE",
+            "collisionEnergy": 28,
+        }
+    }
+    with pytest.raises(ValueError, match=r"prediction.ms2.*SpectralSimilarity.params.*model"):
+        Pipeline(analysis)
+    koina.assert_not_called()
+
+
+GENERIC = {"model": "AlphaPeptDeep_ms2_generic", "instrument": "QE", "collisionEnergy": 28}
+
+
+@pytest.mark.parametrize("endpoint", [{}, {"url": "example.invalid:8500", "ssl": False}])
+def test_model_and_directory_migrate_independently(analysis, koina, mzml_files, endpoint, caplog):
+    from optimhc.rescore.mokapot import to_mokapot_dataframe
+
+    mzml_files({f"run_{run}.mzML": [(10, 2, [100.0, 200.0], [100.0, 30.0])] for run in "ab"})
+    koina.return_value.model_inputs.update(
+        collision_energies=([-1, 1], "FP32"), instrument_types=([-1, 1], "BYTES")
+    )
+    reference = None
+    for modern in (False, True):
+        for nested in (False, True):
+            params = {} if modern else {**GENERIC, **endpoint}
+            settings = (
+                {"prediction": {"ms2": {"backend": "koina", **GENERIC, **endpoint}}}
+                if modern
+                else {}
+            )
+            (params if nested else settings)["mzmlDir"] = "."
+            config = Config(
+                {
+                    **analysis,
+                    **settings,
+                    "featureGenerator": [{"name": "SpectralSimilarity", "params": params}],
+                }
+            )
+            config.validate()
+            before = config.to_dict()
+            pipeline = Pipeline(config)
+            psms = pipeline.read_input()
+            generated = generate_features(psms, pipeline.config)
+            assert config.to_dict() == before
+            koina.assert_called_with(
+                GENERIC["model"],
+                endpoint.get("url", "koina.wilhelmlab.org:443"),
+                ssl=endpoint.get("ssl", True),
+            )
+            assert koina.return_value.predict.call_args.args[0].to_dict("list") == {
+                "peptide_sequences": ["PEPTIDE", "EDITPEP"],
+                "precursor_charges": [2, 2],
+                "collision_energies": [28, 28],
+                "instrument_types": ["QE", "QE"],
+            }
+            assert len(generated.feature_groups["SpectralSimilarity"]) == 8
+            pin = to_mokapot_dataframe(psms)
+            if reference is None:
+                reference = pin
+            pd.testing.assert_frame_equal(pin, reference)
+    assert "deprecated" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        (None, "mapping"),
+        ([], "mapping"),
+        ({}, "backend"),
+        ({"backend": "other"}, "backend"),
+        ({"backend": "koina"}, "model"),
+        ({"backend": "koina", **GENERIC, "instrument": None}, "instrument"),
+        ({"backend": "koina", **GENERIC, "instrument": "unknown"}, "instrument"),
+        ({"backend": "koina", **GENERIC, "model": "other"}, "model"),
+        ({"backend": "koina", **GENERIC, "device": "cpu"}, "device"),
+        ({"backend": "koina", **GENERIC, "fragmentationType": "HCD"}, "fragmentationType"),
+        ({"backend": "koina", **GENERIC, "ssl": "false"}, "ssl"),
+        ({"backend": "koina", **GENERIC, "url": "user:secret@example.invalid"}, "url"),
+        *[
+            ({"backend": "koina", **GENERIC, "collisionEnergy": value}, "collisionEnergy")
+            for value in [None, False, [28], {"a": 28}, float("inf"), "28"]
+        ],
+        *[
+            ({"backend": "alphapeptdeep", **GENERIC, "model": "generic", key: value}, key)
+            for key, value in [("url", "example.invalid"), ("ssl", True), ("device", "invalid")]
+        ],
+        ({"backend": "alphapeptdeep", **GENERIC, "model": "generic"}, "unavailable"),
+    ],
+)
+def test_active_settings_fail_closed(analysis, koina, options, reason, caplog):
+    caplog.set_level("DEBUG")
+    del analysis["featureGenerator"][0]["params"]["model"]
+    analysis["prediction"] = {"ms2": options}
+    with pytest.raises(ValueError, match=reason) as caught:
+        Pipeline(analysis)
+    assert "secret" not in caplog.text + str(caught.value)
+    koina.assert_not_called()
+
+
+@pytest.mark.parametrize("key", ["model", "instrument", "collisionEnergy", "url", "ssl"])
+def test_even_equal_model_fields_cannot_be_mixed(analysis, koina, key):
+    params = analysis["featureGenerator"][0]["params"]
+    del params["model"]
+    options = {"backend": "koina", **GENERIC, "url": "example.invalid", "ssl": True}
+    params[key] = options[key]
+    analysis["prediction"] = {"ms2": options}
+    with pytest.raises(ValueError, match=f"prediction.ms2.*{key}"):
+        Pipeline(analysis)
+    koina.assert_not_called()
+
+
+@pytest.mark.parametrize("mapping", [None, {}, {"[UNIMOD:35]": ""}])
+def test_legacy_map_applies_once_and_requires_manual_migration(
+    analysis, koina, mzml_files, caplog, mapping
+):
+    mzml_files({f"run_{run}.mzML": [(10, 2, [100.0, 200.0], [100.0, 30.0])] for run in "ab"})
+    pin = Path(analysis["inputFile"][0])
+    pin.write_text(pin.read_text().replace("EDITPEP", "M[15.9949]PEPTIDE"))
+    analysis["modificationMap"] = mapping
+    config = Config(analysis)
+    config.validate()
+    pipeline = Pipeline(config)
+    psms = pipeline.read_input()
+    generate_features(psms, config)
+    assert sum("deprecated" in message for message in caplog.messages) == bool(mapping)
+    expected = "MPEPTIDE" if mapping else "M[UNIMOD:35]PEPTIDE"
+    assert koina.return_value.predict.call_args.args[0]["peptide_sequences"].iat[-1] == expected
+    assert psms.df["mods"].iat[-1] == "Oxidation@M"
+    del analysis["featureGenerator"][0]["params"]["model"]
+    analysis["prediction"] = {"ms2": {"backend": "koina", **GENERIC}}
+    if mapping:
+        with pytest.raises(ValueError, match="modificationMap"):
+            Pipeline(analysis)
+    else:
+        Pipeline(analysis)
+    koina.assert_called_once()
+
+
+@pytest.mark.parametrize("mode", ["run", "run_experiments"])
+@pytest.mark.parametrize("modern", [False, True])
+def test_selected_endpoint_is_reported_before_connection_and_errors_are_private(
+    analysis, koina, mzml_files, caplog, mode, modern
+):
+    mzml_files({f"run_{run}.mzML": [(10, 2, [100.0, 200.0], [100.0, 30.0])] for run in "ab"})
+    caplog.set_level("INFO")
+    params = analysis["featureGenerator"][0]["params"]
+    del params["model"]
+    settings = {**GENERIC, "url": "example.invalid:8500", "ssl": False}
+    if modern:
+        analysis["prediction"] = {"ms2": {"backend": "koina", **settings}}
+    else:
+        params.update(settings)
+    koina.return_value.model_inputs.update(
+        collision_energies=([-1, 1], "FP32"), instrument_types=([-1, 1], "BYTES")
+    )
+
+    def connect(*args, **kwargs):
+        assert "example.invalid:8500" in caplog.text and "TLS=False" in caplog.text
+        return koina.return_value
+
+    koina.side_effect = connect
+    koina.return_value.predict.side_effect = RuntimeError("PEPTIDE EDITPEP")
+    with pytest.raises(RuntimeError, match="Koina.*request") as caught:
+        getattr(Pipeline(analysis), mode)()
+    koina.return_value.predict.assert_called_once()
+    assert "PEPTIDE" not in caplog.text + str(caught.value)
+    assert caught.value.__suppress_context__
+    koina.return_value.client.close.assert_called_once()
+
+
+def test_out_of_range_canonical_site_cannot_disappear_in_projection(analysis, koina, mzml_files):
+    mzml_files({f"run_{run}.mzML": [(10, 2, [100.0, 200.0], [100.0, 30.0])] for run in "ab"})
+    pipeline = Pipeline(analysis)
+    psms = pipeline.read_input()
+    psms.df.loc[2, ["mods", "mod_sites"]] = ["Oxidation@M", "8"]
+    with pytest.raises(ValueError, match="candidate 2.*site 8"):
+        generate_features(psms, pipeline.config)
+    koina.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"batchsize": 0}, "batch"),
+        ({"model_outputs": {"mz": "FP32"}}, "intensities"),
+        ({"model_outputs": {"mz": "FP32", "intensities": "BYTES"}}, "intensities"),
+        ({"model_inputs": {"precursor_charges": ([-1, 2], "INT32")}}, "precursor_charges"),
+        ({"model_inputs": {"collision_energies": ([-1, 1], "INT32")}}, "collision_energies"),
+        ({"model_inputs": {"instrument_types": ([-1, 1], "FP32")}}, "instrument_types"),
+        ({"model_inputs": {"another_field": ([-1, 1], "BYTES")}}, "another_field"),
+    ],
+)
+def test_incompatible_deployment_stops_before_any_submission(
+    analysis, koina, mzml_files, change, reason
+):
+    mzml_files({f"run_{run}.mzML": [(10, 2, [100.0, 200.0], [100.0, 30.0])] for run in "ab"})
+    analysis["featureGenerator"][0]["params"].update(GENERIC)
+    client = koina.return_value
+    client.model_inputs.update(
+        collision_energies=([-1, 1], "FP32"), instrument_types=([-1, 1], "BYTES")
+    )
+    if "model_inputs" in change:
+        client.model_inputs.update(change["model_inputs"])
+    else:
+        client.configure_mock(**change)
+    pipeline = Pipeline(analysis)
+    with pytest.raises(ValueError, match=reason):
+        generate_features(pipeline.read_input(), pipeline.config)
+    client.predict.assert_not_called()
+    client.client.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("tolerance", float("nan")),
+        ("tolerance", -1),
+        ("numTopPeaks", 0),
+        ("numTopPeaks", 3.5),
+        ("url", "example.invalid:99999"),
+        ("fragmentationType", ["HCD"]),
+    ],
+)
+def test_invalid_legacy_options_stop_before_connection(analysis, koina, key, value):
+    analysis["featureGenerator"][0]["params"][key] = value
+    with pytest.raises(ValueError, match=key):
+        Pipeline(analysis)
     koina.assert_not_called()

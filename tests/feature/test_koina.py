@@ -1,5 +1,3 @@
-from unittest.mock import Mock, create_autospec
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -9,14 +7,9 @@ from optimhc.prediction import koina as transport
 
 
 @pytest.fixture
-def koina_client(monkeypatch):
-    koina = create_autospec(transport.Koina)
-    monkeypatch.setattr(transport, "Koina", koina)
-    koina.return_value.model_inputs = dict.fromkeys(
-        ["peptide_sequences", "precursor_charges", "collision_energies"]
-    )
-    koina.return_value.batchsize = 32
-    koina.return_value.client = Mock()
+def koina_client(koina):
+    koina.return_value.model_inputs["collision_energies"] = ([-1, 1], "FP32")
+    koina.return_value.predict.side_effect = None
     return koina.return_value
 
 
@@ -82,7 +75,7 @@ def test_repeated_precursor_matches_individual_energy_controls(mzml_files, koina
         }
 
     koina_client.predict.side_effect = predict
-    koina_client.model_inputs["instrument_types"] = None
+    koina_client.model_inputs["instrument_types"] = ([-1, 1], "BYTES")
     mzml_files({"run.mzML": [(scan, 2, [100.0, 200.0], [100.0, 30.0]) for scan in (10, 20, 30)]})
 
     def run(ids, scans, energies):
@@ -128,7 +121,7 @@ def test_batches_returning_in_reverse_order_have_independent_fragment_widths(koi
     from threading import Event
 
     client = koina_client
-    client.model_inputs = dict.fromkeys(["peptide_sequences", "precursor_charges"])
+    del client.model_inputs["collision_energies"]
     client.batchsize = 1
     finished = Event()
 
@@ -259,14 +252,8 @@ def test_legacy_projection_changes_only_residues_before_sharing(koina_spectra, c
 
 def test_only_identical_effective_conditions_share_requests(mzml_files, koina_client, caplog):
     client = koina_client
-    client.model_inputs = dict.fromkeys(
-        [
-            "peptide_sequences",
-            "precursor_charges",
-            "collision_energies",
-            "instrument_types",
-            "fragmentation_types",
-        ]
+    client.model_inputs.update(
+        instrument_types=([-1, 1], "BYTES"), fragmentation_types=([-1, 1], "BYTES")
     )
     client.predict.return_value = {
         "mz": np.tile([100.0, 200.0], (6, 1)),
@@ -370,7 +357,7 @@ def test_shared_predictions_preserve_psm_identity_and_pin(koina_spectra, mzml_fi
 def test_missing_model_field_fails_before_first_submission(koina_spectra, koina_client):
     generator, predict = koina_spectra
     client = koina_client
-    client.model_inputs["instrument_types"] = None
+    client.model_inputs["instrument_types"] = ([-1, 1], "BYTES")
     with pytest.raises(ValueError, match="instrument_types"):
         generator.generate_features()
     predict.assert_not_called()
@@ -382,3 +369,79 @@ def test_malformed_zero_mz_above_cutoff_names_the_request(koina_spectra):
     predict.return_value["mz"][1, 1] = 0
     with pytest.raises(ValueError, match="Malformed.*request 1"):
         generator.generate_features()
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid", "reason"),
+    [
+        ("peptides", "P", "length"),
+        ("peptides", "PEPTIXE", "residue.*6"),
+        ("peptides", "PEPP[UNIMOD:4]IDE", "site 4"),
+        ("peptides", "[UNIMOD:28]-QPEPTIDE", "site 0"),
+        ("peptides", "PEPQ[UNIMOD:28]TIDE", "site 4"),
+        ("peptides", "M[UNIMOD:35][UNIMOD:35]PEP", "site 1"),
+        ("peptides", "PEPTIDE-[UNIMOD:1]", "site -1"),
+        ("peptides", "PEP[UNIMOD:99999]TIDE", "site 3"),
+        ("charges", 2.75, "charge"),
+        ("charges", 2**31, "charge"),
+        ("collision_energies", float("nan"), "NCE"),
+        ("collision_energies", 1e50, "NCE"),
+        ("instruments", "typo", "instrument"),
+    ],
+)
+def test_last_invalid_candidate_prevents_any_connection(
+    mzml_files, koina_client, field, invalid, reason
+):
+    mzml_files({"run.mzML": [(10, None, [100, 200], [100, 30])]})
+    rows = dict(
+        peptides=["PEPTIDE", "EDITPEP"],
+        charges=[2, 2],
+        collision_energies=[28, 28],
+        instruments=["QE", "QE"],
+    )
+    rows[field][-1] = invalid
+    with pytest.raises(ValueError, match=rf"candidate 17.*{reason}"):
+        spectral_similarity.SpectralSimilarityFeatureGenerator(
+            spectrum_ids=[2, 17],
+            scan_ids=[10, 10],
+            mz_file_paths=["run.mzML"] * 2,
+            model_type="AlphaPeptDeep_ms2_generic",
+            **rows,
+        ).generate_features()
+    transport.Koina.assert_not_called()
+
+
+def test_custom_models_use_their_declared_tensor_types_only(koina_spectra, koina_client):
+    generator, predict = koina_spectra
+    koina_client.model_inputs = {
+        "peptide_sequences": ([-1, 1], "BYTES"),
+        "precursor_charges": ([-1, 1], "INT64"),
+    }
+    koina_client.model_outputs = {"mz": "FP64", "intensities": "FP64"}
+    generator.generate_features()
+    assert list(predict.call_args.args[0]) == ["peptide_sequences", "precursor_charges"]
+
+
+def test_generic_accepts_paired_terminal_and_residue_modifications(mzml_files, koina_client):
+    mzml_files({"run.mzML": [(10, 2, [100, 200], [100, 30])]})
+    koina_client.model_inputs["instrument_types"] = ([-1, 1], "BYTES")
+    koina_client.predict.return_value = {
+        "mz": [[100.0, 200.0]] * 2,
+        "intensities": [[1.0, 0.3]] * 2,
+    }
+    peptides = ["[UNIMOD:1]-UM[UNIMOD:35]PEP-[UNIMOD:2]", "Q[UNIMOD:28]PEP"]
+    generator = spectral_similarity.SpectralSimilarityFeatureGenerator(
+        spectrum_ids=[5, 7],
+        peptides=peptides,
+        charges=[2, 2],
+        scan_ids=[10, 10],
+        mz_file_paths=["run.mzML"] * 2,
+        model_type="AlphaPeptDeep_ms2_generic",
+        collision_energies=[28, 28],
+        instruments=["Lumos", "timsTOF"],
+    )
+    generator.generate_features()
+    assert koina_client.predict.call_args.args[0]["peptide_sequences"].tolist() == [
+        "[UNIMOD:1]-CM[UNIMOD:35]PEP-[UNIMOD:2]",
+        "Q[UNIMOD:28]PEP",
+    ]

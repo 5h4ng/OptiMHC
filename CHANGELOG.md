@@ -16,6 +16,11 @@
 
 ### Added
 
+- Configure `AlphaPeptDeep_ms2_generic` under `prediction.ms2` with
+  `backend: koina`, `model`, `instrument` and one `collisionEnergy`. Move
+  these model settings and any `url` and `ssl` together, independently of
+  `mzmlDir`. Keep legacy settings for custom models or nonempty
+  `modificationMap` substitutions.
 - Set `mzmlDir` alongside `inputFile` for spectral similarity in pipeline and
   experiment mode. The nested `SpectralSimilarity.params.mzmlDir` remains
   supported during 0.x. Use one location and keep existing model settings.
@@ -24,6 +29,10 @@
 
 ### Changed
 
+- Koina now defaults to `koina.wilhelmlab.org:443` over TLS when the URL
+  is omitted from YAML. OptiMHC reports the endpoint before connecting,
+  checks generic model inputs for every candidate and verifies server
+  tensor declarations before sending peptide data.
 - Spectral similarity validates all requested MS/MS spectra before prediction.
   Missing, duplicate or malformed observations and conflicting precursor
   charges stop the analysis. If measured charge is absent, OptiMHC warns

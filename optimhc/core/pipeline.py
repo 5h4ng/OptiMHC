@@ -43,7 +43,6 @@ class Pipeline:
         config : str, dict, or Config
             Path to YAML config, dict, or Config object.
         """
-        logger.debug(f"config: {config}")
         if isinstance(config, Config):
             self.config = config
         else:

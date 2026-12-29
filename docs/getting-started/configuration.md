@@ -24,6 +24,7 @@ optimhc pipeline --config config.yaml
 | `inputType` | String | `pepxml` | Input format: `pepxml` or `pin`. |
 | `inputFile` | String or list | Required | One or more PSM input files. |
 | `mzmlDir` | String | Required for `SpectralSimilarity` | Directory containing one mzML file per acquisition run. |
+| `prediction.ms2` | Mapping | Legacy Koina settings | Select the MS2 backend and model for `SpectralSimilarity`. |
 | `decoyPrefix` | String | `DECOY_` | Protein prefix used to identify decoys in pepXML. |
 | `outputDir` | String | `./results` | Base output directory. |
 | `visualization` | Boolean | `true` | Generate result plots. |
@@ -71,7 +72,7 @@ directory where you run OptiMHC. Use distinct run names across acquisitions.
 During 0.x, you can keep `mzmlDir` under `SpectralSimilarity.params` or move
 it to the top level without changing any Koina settings. Define it in only
 one place, even when both paths would be identical. Without
-`SpectralSimilarity`, OptiMHC ignores `mzmlDir`. DeepLC and FlashLFQ still
+`SpectralSimilarity`, OptiMHC ignores `mzmlDir` and `prediction.ms2`. DeepLC and FlashLFQ still
 require retention times in the search inputs.
 
 ## Alleles
@@ -95,6 +96,12 @@ Each generator is configured with a `name` and optional `params`:
 
 ```yaml
 mzmlDir: /path/to/mzml
+prediction:
+  ms2:
+    backend: koina
+    model: AlphaPeptDeep_ms2_generic
+    collisionEnergy: 28
+    instrument: QE
 featureGenerator:
   - name: Basic
   - name: DeepLC
@@ -104,17 +111,17 @@ featureGenerator:
       calibrationSize: 0.1
   - name: SpectralSimilarity
     params:
-      model: AlphaPeptDeep_ms2_generic
-      collisionEnergy: 28
-      instrument: QE
       tolerance: 20
       numTopPeaks: 36
-      url: koina.wilhelmlab.org:443
 ```
 
-The public Koina server uses SSL by default, so `ssl: true` may be omitted.
-Using `SpectralSimilarity` sends peptide prediction inputs to the configured
-server. Set `url` to a self-hosted Koina endpoint if the data must remain local.
+Select `SpectralSimilarity` once. In `prediction.ms2`, specify the backend,
+model, instrument and one numeric prediction NCE (`collisionEnergy`).
+Koina receives the modified peptide sequences, charges, instrument and NCE
+at `koina.wilhelmlab.org:443` over TLS by default. Set `url` and `ssl` in
+the same block to use a self-hosted endpoint. See the
+[migration guide](../tutorial/features/spectral-similarity.md#migrating-existing-analyses)
+before moving legacy model settings.
 
 `NetMHCpan` and `NetMHCIIpan` use executables on `PATH`. If necessary, set
 `params.executablePath` to the installed executable.

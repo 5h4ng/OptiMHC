@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -10,8 +11,11 @@ import numpy as np
 import pandas as pd
 from koinapy import Koina
 
+from optimhc.core.ms2_config import KOINA_GENERIC, validate_koina_endpoint
 from optimhc.peptidoform import to_proforma
 from optimhc.prediction.ms2 import MS2Prediction, pack_fragments
+
+logger = logging.getLogger(__name__)
 
 _INPUTS = {
     "charge": "precursor_charges",
@@ -50,6 +54,41 @@ def raw_predictions(prediction: MS2Prediction) -> pd.DataFrame:
     return raw
 
 
+def _check_deployment(model: Koina, generic: bool, inputs: pd.DataFrame) -> None:
+    """Validate tensor declarations before Koinapy casts or submits any row."""
+    if type(model.batchsize) is not int or model.batchsize < 1:
+        raise ValueError("Koina must declare a positive batch size.")
+    expected = {
+        "peptide_sequences": "BYTES",
+        "precursor_charges": "INT32",
+        "collision_energies": "FP32",
+        "instrument_types": "BYTES",
+    }
+    if generic and model.model_inputs.keys() != expected.keys():
+        raise ValueError(
+            f"Incompatible Koina model inputs: {sorted(model.model_inputs.keys() ^ expected.keys())}."
+        )
+    if not model.model_inputs:
+        raise ValueError("Koina did not declare model inputs.")
+    for name, (shape, dtype) in model.model_inputs.items():
+        if name not in inputs:
+            raise ValueError(f"Missing required Koina input {name}.")
+        valid = dtype == expected.get(name, "BYTES")
+        if not generic and name in ("precursor_charges", "collision_energies"):
+            if dtype in ("INT16", "INT32", "INT64"):
+                bounds = np.iinfo(dtype.lower())
+                values = inputs[name]
+                valid = values.between(bounds.min, bounds.max).all() and (values % 1 == 0).all()
+            elif dtype == "FP32":
+                valid = True
+        if list(shape) != [-1, 1] or not valid:
+            raise ValueError(f"Incompatible Koina tensor for {name}.")
+    supported = {"FP32"} if generic else {"FP16", "FP32", "FP64"}
+    for name in ("mz", "intensities"):
+        if model.model_outputs.get(name) not in supported:
+            raise ValueError(f"Missing or incompatible Koina output {name}.")
+
+
 @dataclass(frozen=True)
 class KoinaMS2Predictor:
     """Koina responses have no IDs and must preserve order within each submission."""
@@ -60,23 +99,30 @@ class KoinaMS2Predictor:
 
     def predict_ms2(self, precursor_df: pd.DataFrame) -> MS2Prediction:
         inputs = koina_inputs(precursor_df)
-        model = Koina(self.model, self.url, ssl=self.ssl)
+        validate_koina_endpoint(self.url, self.ssl)
+        logger.info("Connecting to Koina at %s (TLS=%s), model %s", self.url, self.ssl, self.model)
         try:
-            missing = set(model.model_inputs).difference(inputs.columns)
-            if missing:
-                raise ValueError(
-                    f"Missing required Koina inputs for {self.model}: {sorted(missing)}"
-                )
+            model = Koina(self.model, self.url, ssl=self.ssl)
+        except Exception:
+            raise RuntimeError(
+                f"Could not initialize Koina model {self.model} at {self.url}."
+            ) from None
+        try:
+            _check_deployment(model, self.model == KOINA_GENERIC, inputs)
             inputs = inputs[list(model.model_inputs)]
             size = model.batchsize
 
             def submit(start: int) -> tuple[pd.DataFrame, list[int]]:
                 batch = inputs.iloc[start : start + size]
-                response = model.predict(
-                    batch, df_output=False, mode="sync", disable_progress_bar=True
-                )
                 request = precursor_df["precursor_idx"].iat[start]
                 context = f"Koina batch starting at request {request}"
+                try:
+                    response = model.predict(
+                        batch, df_output=False, mode="sync", disable_progress_bar=True
+                    )
+                except Exception:
+                    # Server errors can echo an entire batch of peptide sequences.
+                    raise RuntimeError(f"{context} failed during prediction.") from None
                 return _decode_batch(response, len(batch), context)
 
             # map yields submission order even when a later response arrives first.

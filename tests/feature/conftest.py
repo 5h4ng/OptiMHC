@@ -1,6 +1,6 @@
 from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 
 import pytest
 from pyteomics import mzml
@@ -30,3 +30,24 @@ def mzml_files(tmp_path, monkeypatch):
         return read
 
     return install
+
+
+@pytest.fixture
+def koina(monkeypatch):
+    """Simulate Koinapy's deployment metadata and synchronous tensor transport."""
+    from optimhc.prediction import koina as transport
+
+    client = create_autospec(transport.Koina)
+    monkeypatch.setattr(transport, "Koina", client)
+    client.return_value.client = Mock()
+    client.return_value.model_inputs = {
+        "peptide_sequences": ([-1, 1], "BYTES"),
+        "precursor_charges": ([-1, 1], "INT32"),
+    }
+    client.return_value.model_outputs = {"mz": "FP32", "intensities": "FP32"}
+    client.return_value.batchsize = 32
+    client.return_value.predict.side_effect = lambda batch, **kwargs: {
+        "mz": [[100.0, 200.0]] * len(batch),
+        "intensities": [[1.0, 0.3]] * len(batch),
+    }
+    return client
