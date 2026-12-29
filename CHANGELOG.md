@@ -21,19 +21,28 @@
 
 ### Changed
 
+- Ties at the `numTopPeaks` cutoff now favor lower predicted m/z. This can
+  change peak counts and similarity scores even for a single observation.
+- Spectral similarity accepts predictions without fragment annotations.
+  Missing, malformed and empty predictions now report distinct errors.
 - Python MS2 raw prediction views and CSV exports now list fragments once per
   distinct request. Use `get_full_data()` for one comparison per candidate PSM.
-
 - The Python package and CLI now read the version from installed package metadata.
+
+### Deprecated
+
+- Nonempty MS2 `modificationMap` and Python `mod_dict` still apply literal
+  replacements and now warn. Review their effect on model inputs before
+  switching to reader-resolved modifications.
 
 ### Fixed
 
+- The temporary MS2 substitution of residue U with C preserves UniMod tags.
 - Repeated observations of one precursor no longer multiply predicted peak
   counts. Recompute spectral similarity features for affected PSMs.
 - Python batches now keep predictions at different collision energies,
   instruments and fragmentation settings separate. Mixing those spectra
   previously changed similarity scores.
-
 - Wheel installations now include the HLA-I and HLA-II matrices used for motif scoring.
 
 ## 0.2.1 - 2026-08-29

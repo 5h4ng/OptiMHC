@@ -121,11 +121,6 @@ def test_generate_features_requires_experimental_spectra(monkeypatch):
             "mz_file_path": ["run.mzML"],
         }
     )
-    monkeypatch.setattr(
-        gen,
-        "_predict_theoretical_spectra",
-        lambda processed_peptides, charges: pd.DataFrame(),
-    )
     monkeypatch.setattr(gen, "_extract_experimental_spectra", pd.DataFrame)
 
     with pytest.raises(ValueError, match="could not extract experimental spectra"):

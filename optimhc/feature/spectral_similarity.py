@@ -1,9 +1,9 @@
 import logging
+import re
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from koinapy import Koina
 
 from optimhc import utils
 from optimhc.feature.base_feature_generator import BaseFeatureGenerator
@@ -11,6 +11,8 @@ from optimhc.feature.factory import feature_generator_factory
 from optimhc.feature.numba_utils import align_peaks, compute_similarity_features
 from optimhc.parser import extract_mzml_data
 from optimhc.peptidoform import to_proforma
+from optimhc.prediction.koina import KoinaMS2Predictor, raw_predictions
+from optimhc.prediction.ms2 import MS2Prediction, MS2Predictor, predict_candidates
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +29,10 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
 
     Parameters
     ----------
+    spectrum_ids : list of str or int
+        Candidate identifiers returned in the original order as ``spectrum_id``.
     peptides : list of str
-        List of peptide sequences.
+        Peptide sequences, optionally with bracketed modification tags.
     charges : list of int
         List of charge states.
     scan_ids : list of int
@@ -48,7 +52,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         Whether to remove flanking previous/next amino acids from peptide sequences.
         Default is False.
     mod_dict : dict, optional
-        Literal text replacements applied to peptide strings before prediction.
+        Deprecated literal replacements applied before sharing MS2 requests.
     url : str
         Koina server URL, default is "koina.wilhelmlab.org:443".
     ssl : bool
@@ -93,7 +97,8 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         self.top_n = top_n
         self.tolerance_ppm = tolerance_ppm
         self.results = None
-        self._raw_predictions = None
+        self._prediction: MS2Prediction | None = None
+        self._predictor: MS2Predictor = KoinaMS2Predictor(model_type, url, ssl)
 
         logger.info(f"Initializing SpectralSimilarityFeatureGenerator with {len(peptides)} PSMs")
         logger.info(f"Using model: {self.model_type}")
@@ -108,7 +113,28 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             }
         )
 
+        if self.mod_dict:
+            logger.warning(
+                "MS2 modificationMap (Python mod_dict) is deprecated. Review the substitutions "
+                "and use reader-resolved modifications before removing the map."
+            )
         self.df["processed_peptide"] = self.df["peptide"].apply(self._preprocess_peptide)
+        self._precursors = pd.DataFrame(
+            {
+                "psm_id": spectrum_ids,
+                "sequence": self.df["processed_peptide"],
+                "mods": "",
+                "mod_sites": "",
+                "charge": charges,
+            }
+        )
+        for field, values in (
+            ("nce", collision_energies),
+            ("instrument", instruments),
+            ("fragmentation", fragmentation_types),
+        ):
+            if values is not None:
+                self._precursors[field] = values
         logger.info(f"Received {len(self.df)} PSMs for spectral similarity feature generation")
 
     @property
@@ -146,26 +172,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         return self.df
 
     def _preprocess_peptide(self, peptide: str) -> str:
-        """
-        Preprocess peptide sequence.
-
-        As Prosit does not support non-standard amino acid 'U', we replace it with 'C'.
-
-        Parameters
-        ----------
-        peptide : str
-            Original peptide sequence.
-
-        Returns
-        -------
-        str
-            Processed peptide sequence.
-
-        Notes
-        -----
-        This is nonsense when it comes to spectral prediction, but we need to keep it
-        for compatibility with Koina. In the future, this should be prohibited at the input level.
-        """
+        """Apply legacy substitutions and convert residue U outside bracketed tags."""
         processed_peptide = peptide
 
         if self.remove_pre_nxt_aa:
@@ -175,18 +182,11 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             for mod, replacement in self.mod_dict.items():
                 processed_peptide = processed_peptide.replace(mod, replacement)
 
-        # Replace non-standard amino acid 'U' with 'C'.
-        # This is nosense when it comes to spectral prediction.
-        # But we need to keep it for compatibility with Koina.
-        # In the future, this should be prohibited at the input level.
-        if "U" in utils.remove_modifications(processed_peptide):
-            logger.warning(
-                f"Peptide sequence contains non-standard amino acid 'U': {processed_peptide}. Replacing with 'C'."
-            )
-            # Replace 'U' with 'C'
-            processed_peptide = processed_peptide.replace("U", "C")
-
-        return processed_peptide
+        pieces = re.split(r"(\[[^\]]*\])", processed_peptide)
+        if any("U" in part for part in pieces[::2]):
+            logger.warning("Replacing residue U with C for MS2 prediction only.")
+            pieces[::2] = [part.replace("U", "C") for part in pieces[::2]]
+        return "".join(pieces)
 
     def _extract_experimental_spectra(self) -> pd.DataFrame:
         """
@@ -230,136 +230,13 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             logger.warning("No experimental spectral data found")
             return pd.DataFrame()
 
-    def _predict_theoretical_spectra(
-        self, processed_peptides: List[str], charges: List[int]
-    ) -> pd.DataFrame:
-        """
-        Use Koina to predict theoretical spectra.
-
-        Parameters
-        ----------
-        processed_peptides : list of str
-            List of preprocessed peptide sequences.
-        charges : list of int
-            List of charge states.
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame containing predicted spectral data.
-
-        Raises
-        ------
-        Exception
-            If there is an error during Koina prediction.
-
-        Notes
-        -----
-        The method uses Koina to predict theoretical spectra for each peptide.
-        For AlphaPeptDeep_ms2_generic model, inputs are split into batches
-        grouped by peptide length for prediction.
-        """
-        logger.info(f"Predicting theoretical spectra using {self.model_type}...")
-
-        inputs = pd.DataFrame()
-        inputs["peptide_sequences"] = np.array(processed_peptides)
-        inputs["precursor_charges"] = np.array(charges)
-
-        if self.collision_energies is not None:
-            inputs["collision_energies"] = np.array(self.collision_energies)
-
-        if self.instruments is not None:
-            inputs["instrument_types"] = np.array(self.instruments)
-
-        if self.fragmentation_types is not None:
-            inputs["fragmentation_types"] = np.array(self.fragmentation_types)
-
-        # koinapy repeats the input columns on every returned fragment.
-        request_columns = inputs.columns.tolist()
-        inputs = inputs.drop_duplicates(ignore_index=True)
-        model = Koina(self.model_type, self.url, ssl=self.ssl)
-
-        try:
-            predictions = model.predict(inputs)
-        except Exception as e:
-            logger.error(f"Error during Koina prediction: {e}")
-            logger.error("Koina prediction failed. Please check:")
-            logger.error("- Input parameters compatibility")
-            logger.error("- Supported modifications")
-            logger.error("- Peptide length limits")
-            logger.error("Details at: https://koina.proteomicsdb.org/")
-
-            if self.model_type == "AlphaPeptDeep_ms2_generic":
-                logger.info(
-                    "Splitting inputs into batches grouped by peptide length for prediction..."
-                )
-                import re
-
-                # Compute peptide length by removing modifications in square brackets.
-                inputs["peptide_length"] = inputs["peptide_sequences"].apply(
-                    lambda x: len(re.sub(r"\[.*?\]", "", x))
-                )
-
-                predictions_batches = []
-                # Group the DataFrame by calculated peptide length. Each group is submitted as one batch.
-                for peptide_length, group in inputs.groupby("peptide_length"):
-                    logger.info(
-                        f"Processing {len(group)} entries for peptide length {peptide_length}."
-                    )
-                    try:
-                        batch_predictions = model.predict(group)
-                        predictions_batches.append(batch_predictions)
-                    except Exception as batch_error:
-                        logger.error(
-                            f"Error during Koina prediction for batch with peptide length {peptide_length}: {batch_error}"
-                        )
-                        logger.error(f"Batch data:\n{group}")
-                        # # Save the batch data for debugging
-                        # group.to_csv(
-                        #     f"batch_error_peptide_length_{peptide_length}.csv",
-                        #     index=False,
-                        # )
-                        # logger.error(
-                        #     f"Batch data saved to batch_error_peptide_length_{peptide_length}.csv"
-                        # )
-                        raise
-                predictions = pd.concat(predictions_batches, ignore_index=True)
-            else:
-                raise ValueError(f"Unsupported model type: {self.model_type}")
-
-        # Save the raw prediction results
-        self._raw_predictions = predictions.copy()
-
-        grouped_df = (
-            predictions.groupby(request_columns, sort=False)
-            .agg(
-                pred_intensity=("intensities", list),
-                pred_mz=("mz", list),
-                annotation=("annotation", list),
-            )
-            .reset_index()
-            .rename(
-                columns={"peptide_sequences": "processed_peptide", "precursor_charges": "charge"}
-            )
-        )
-
-        logger.info(f"Successfully predicted {len(grouped_df)} theoretical spectra")
-        return grouped_df
-
     @property
     def raw_predictions(self) -> pd.DataFrame:
-        """
-        Returns the raw prediction results from Koina.
-
-        Returns
-        -------
-        pd.DataFrame
-            Raw prediction results DataFrame.
-        """
-        if self._raw_predictions is None:
-            if self.results is None:
-                self.results = self._generate_features()
-        return self._raw_predictions
+        """Return retained fragments once per distinct request, before top-N selection."""
+        if self._prediction is None:
+            self.generate_features()
+        assert self._prediction is not None
+        return raw_predictions(self._prediction)
 
     def get_raw_predictions(self) -> pd.DataFrame:
         """
@@ -385,11 +262,8 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         """
         if "index" not in kwargs:
             kwargs["index"] = False
-        if self.raw_predictions is not None:
-            self.raw_predictions.to_csv(file_path, **kwargs)
-            logger.info(f"Raw prediction results saved to: {file_path}")
-        else:
-            logger.warning("No raw prediction results available to save.")
+        self.raw_predictions.to_csv(file_path, **kwargs)
+        logger.info(f"Raw prediction results saved to: {file_path}")
 
     def _sort_spectrum_by_mz(
         self,
@@ -531,7 +405,8 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             - Top N matching index pairs, shape (top_n, 2)
         """
         num_peaks = min(top_n, len(aligned_pred_intensity))
-        top_pred_indices = np.argsort(-aligned_pred_intensity)[:num_peaks]
+        # Alignment already orders ions by ascending m/z. Preserve that order for ties.
+        top_pred_indices = np.argsort(-aligned_pred_intensity, kind="stable")[:num_peaks]
 
         top_exp_intensity = aligned_exp_intensity[top_pred_indices]
         top_pred_intensity = aligned_pred_intensity[top_pred_indices]
@@ -631,11 +506,6 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             DataFrame containing generated features.
         """
         psm_df = self.df.copy()
-        pred_spectra_df = self._predict_theoretical_spectra(
-            processed_peptides=psm_df["processed_peptide"].tolist(),
-            charges=psm_df["charge"].tolist(),
-        )
-
         exp_spectra_df = self._extract_experimental_spectra()
 
         if exp_spectra_df.empty:
@@ -654,22 +524,19 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
                 f"experimental spectra, but found {len(psm_df)}."
             )
 
-        keys = ["processed_peptide", "charge"]
-        for name, values in (
-            ("collision_energies", self.collision_energies),
-            ("instrument_types", self.instruments),
-            ("fragmentation_types", self.fragmentation_types),
+        prediction, mapping = predict_candidates(self._predictor, self._precursors)
+        request_ids = mapping.reindex(psm_df["spectrum_id"]).to_numpy()
+        requests = prediction.precursor_df.set_index("precursor_idx").loc[request_ids]
+        ranges = list(zip(requests["flat_frag_start_idx"], requests["flat_frag_stop_idx"]))
+        fragments = prediction.fragment_df
+        for field, target in (
+            ("mz", "pred_mz"),
+            ("intensity", "pred_intensity"),
+            ("annotation", "annotation"),
         ):
-            if values is not None:
-                psm_df[name] = values
-                keys.append(name)
-        psm_df = pd.merge(psm_df, pred_spectra_df, on=keys, how="left", validate="m:1")
-        psm_df = psm_df.dropna(subset=["pred_mz"])
-        if len(psm_df) != len(self.df):
-            raise ValueError(
-                f"SpectralSimilarity expected {len(self.df)} PSM rows after matching "
-                f"predicted spectra, but found {len(psm_df)}."
-            )
+            if field in fragments:
+                values = fragments[field].to_numpy()
+                psm_df[target] = [values[start:stop] for start, stop in ranges]
 
         n_rows = len(psm_df)
         logger.info(f"Matching experimental and predicted spectra for {n_rows} PSMs...")
@@ -769,6 +636,9 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         if pred_ann_sorted_list is not None:
             psm_df["pred_annotation_sorted"] = pred_ann_sorted_list
 
+        if not has_annotation:
+            psm_df["annotation"] = None
+
         result_columns = [
             "mz_file_path",
             "spectrum_id",
@@ -808,6 +678,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         logger.info(
             f"Successfully generated spectral similarity features for {len(result_df)} PSMs"
         )
+        self._prediction = prediction
         return result_df
 
     def generate_features(self) -> pd.DataFrame:
@@ -878,7 +749,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         instrument = params.get("instrument", None)
         fragmentation_type = params.get("fragmentationType", None)
 
-        return cls(
+        generator = cls(
             spectrum_ids=psms.df["psm_id"].tolist(),
             peptides=[
                 to_proforma(sequence, mods, sites)
@@ -900,6 +771,14 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             top_n=params.get("numTopPeaks", 36),
             tolerance_ppm=params.get("tolerance", 20),
         )
+
+        # Legacy substitutions can change the rendered peptidoform used for sharing.
+        if mod_dict:
+            generator._precursors["model_peptide"] = generator.df["processed_peptide"]
+        generator._precursors["sequence"] = psms.df["sequence"].str.replace("U", "C").to_numpy()
+        generator._precursors["mods"] = psms.df["mods"].to_numpy()
+        generator._precursors["mod_sites"] = psms.df["mod_sites"].to_numpy()
+        return generator
 
     def apply(self, psms):
         features = self.generate_features()

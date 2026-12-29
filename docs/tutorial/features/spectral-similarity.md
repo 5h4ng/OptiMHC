@@ -47,10 +47,27 @@ fragments only when the effective peptidoform, charge, prediction NCE,
 instrument and fragmentation settings agree within one model and deployment.
 Each candidate still uses its own observed spectrum.
 
+If several predicted peaks tie at the `numTopPeaks` cutoff, lower m/z now
+wins. This can change counts and similarity scores even for a precursor
+observed only once.
+
 The Python accessors `raw_predictions`, `get_raw_predictions()` and
 `save_raw_predictions()` now return or write fragments once per distinct
 request. This can reduce the row count. For one row per candidate, use
-`get_full_data()` after `generate_features()`.
+`get_full_data()` after `generate_features()`. These views reuse the same
+prediction. Missing fragment annotations are allowed and appear as missing
+values in raw output.
+
+Review any nonempty `modificationMap` (Python `mod_dict`). These deprecated
+literal replacements still run before prediction. For example, mapping
+`[UNIMOD:35]` to an empty string removes oxidation from a prediction input.
+Confirm that the input file encodes the intended peptidoform before removing
+the map. The readers resolve modifications and their sites automatically.
+
+For MS2 prediction only, OptiMHC warns and changes residue U to C.
+For example, `PEPUM[UNIMOD:35]K` becomes `PEPCM[UNIMOD:35]K`.
+The original sequence and modifications remain available to other feature
+generators and in the exported PIN.
 
 ## Output Columns
 
@@ -77,6 +94,18 @@ The selected model predicts fragment ion m/z values and intensities for
 each candidate peptide and precursor charge. For details on Koina, see
 [Lautenbacher *et al.* (2025)](https://doi.org/10.1038/s41467-025-64870-5).
 
+Koina returns one unlabelled tensor row per request. OptiMHC checks the
+number and shape of the rows and matches them in submission order within
+each batch. A server that silently reorders rows within a response cannot
+be detected.
+
+OptiMHC treats Koina intensities as linear relative intensities and preserves
+the model's normalization. After removing padding and masked ions it retains
+only intensities strictly greater than 0.0001, without rescaling. Distinct
+ions with the same m/z remain separate. A missing or empty prediction stops
+the analysis. A valid prediction with no matching observed peaks gives zero
+matches.
+
 ### Step 3: Peak Alignment
 
 For each predicted peak at m/z value \( m \), a tolerance window is computed in parts-per-million (ppm):
@@ -92,7 +121,7 @@ This produces an aligned experimental intensity vector \( \mathbf{e} \) of the s
 
 ### Step 4: Top-N Peak Selection
 
-Only the top \( N \) peaks by predicted intensity are retained for similarity computation (default \( N = 36 \)). This focuses the comparison on the most informative fragment ions.
+Only the top \( N \) peaks by predicted intensity are retained for similarity computation (default \( N = 36 \)). Ties are resolved by ascending predicted m/z, independently of the observed spectrum.
 
 ### Step 5: Similarity Metrics
 
