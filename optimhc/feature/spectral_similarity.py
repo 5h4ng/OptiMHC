@@ -274,6 +274,9 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         if self.fragmentation_types is not None:
             inputs["fragmentation_types"] = np.array(self.fragmentation_types)
 
+        # koinapy repeats the input columns on every returned fragment.
+        request_columns = inputs.columns.tolist()
+        inputs = inputs.drop_duplicates(ignore_index=True)
         model = Koina(self.model_type, self.url, ssl=self.ssl)
 
         try:
@@ -327,23 +330,17 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         # Save the raw prediction results
         self._raw_predictions = predictions.copy()
 
-        # Convert prediction results to a suitable format
-        pred_df = predictions.copy()
-        pred_df.rename(
-            columns={
-                "peptide_sequences": "processed_peptide",
-                "precursor_charges": "charge",
-                "intensities": "pred_intensity",
-                "mz": "pred_mz",
-            },
-            inplace=True,
-        )
-
-        # Group by peptide and charge, convert predicted mz and intensity to lists
         grouped_df = (
-            pred_df.groupby(["processed_peptide", "charge"])
-            .agg({"pred_intensity": list, "pred_mz": list, "annotation": list})
+            predictions.groupby(request_columns, sort=False)
+            .agg(
+                pred_intensity=("intensities", list),
+                pred_mz=("mz", list),
+                annotation=("annotation", list),
+            )
             .reset_index()
+            .rename(
+                columns={"peptide_sequences": "processed_peptide", "precursor_charges": "charge"}
+            )
         )
 
         logger.info(f"Successfully predicted {len(grouped_df)} theoretical spectra")
@@ -648,16 +645,26 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             psm_df,
             exp_spectra_df,
             on=["scan", "mz_file_path", "charge"],
-            how="inner",
+            how="left",
             validate="m:1",
-        )
+        ).dropna(subset=["mz"])
         if len(psm_df) != len(self.df):
             raise ValueError(
                 f"SpectralSimilarity expected {len(self.df)} PSM rows after matching "
                 f"experimental spectra, but found {len(psm_df)}."
             )
 
-        psm_df = pd.merge(psm_df, pred_spectra_df, on=["processed_peptide", "charge"], how="inner")
+        keys = ["processed_peptide", "charge"]
+        for name, values in (
+            ("collision_energies", self.collision_energies),
+            ("instrument_types", self.instruments),
+            ("fragmentation_types", self.fragmentation_types),
+        ):
+            if values is not None:
+                psm_df[name] = values
+                keys.append(name)
+        psm_df = pd.merge(psm_df, pred_spectra_df, on=keys, how="left", validate="m:1")
+        psm_df = psm_df.dropna(subset=["pred_mz"])
         if len(psm_df) != len(self.df):
             raise ValueError(
                 f"SpectralSimilarity expected {len(self.df)} PSM rows after matching "

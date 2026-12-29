@@ -33,6 +33,25 @@ featureGenerator:
 The public endpoint uses SSL by default. For a local server running without
 TLS, set `url: 127.0.0.1:8500` and `ssl: false`.
 
+## Migrating existing analyses
+
+Recompute spectral similarity features if a precursor occurred more than
+once. Earlier versions could count the same predicted peaks multiple times.
+For example, two scans of the same precursor with two matching fragments
+each could report four matches per scan.
+
+The Python generator accepts per-candidate prediction settings. Earlier
+versions could combine fragments from different prediction energies and
+give both candidates the same similarity score. Predictions now share
+fragments only when the effective peptidoform, charge, prediction NCE,
+instrument and fragmentation settings agree within one model and deployment.
+Each candidate still uses its own observed spectrum.
+
+The Python accessors `raw_predictions`, `get_raw_predictions()` and
+`save_raw_predictions()` now return or write fragments once per distinct
+request. This can reduce the row count. For one row per candidate, use
+`get_full_data()` after `generate_features()`.
+
 ## Output Columns
 
 | Column | Description |

@@ -21,9 +21,18 @@
 
 ### Changed
 
+- Python MS2 raw prediction views and CSV exports now list fragments once per
+  distinct request. Use `get_full_data()` for one comparison per candidate PSM.
+
 - The Python package and CLI now read the version from installed package metadata.
 
 ### Fixed
+
+- Repeated observations of one precursor no longer multiply predicted peak
+  counts. Recompute spectral similarity features for affected PSMs.
+- Python batches now keep predictions at different collision energies,
+  instruments and fragmentation settings separate. Mixing those spectra
+  previously changed similarity scores.
 
 - Wheel installations now include the HLA-I and HLA-II matrices used for motif scoring.
 
