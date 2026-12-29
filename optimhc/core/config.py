@@ -35,7 +35,7 @@ DEFAULT_CONFIG = {
 }
 
 
-def _deep_merge(default, override):
+def _deep_merge(default: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """
     Deep merge two dictionaries. The override dictionary values take precedence.
 
@@ -85,7 +85,7 @@ class _ConfigLoader(yaml.SafeLoader):
 
     def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
         value = super().construct_object(node, deep)
-        if isinstance(value, dict):
+        if isinstance(node, yaml.MappingNode):
             self.mappings[id(value)] = node
         return value
 
@@ -113,7 +113,7 @@ class _ConfigLoader(yaml.SafeLoader):
         return config
 
 
-def load_config(config_path):
+def load_config(config_path: str | os.PathLike[str]) -> dict[str, Any]:
     """
     Load and parse a configuration file using YAML.
     Merges loaded config with default configuration.
