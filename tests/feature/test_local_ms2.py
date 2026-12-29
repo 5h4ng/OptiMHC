@@ -206,6 +206,7 @@ def test_equal_simulated_spectra_give_identical_eight_features(analysis, runtime
         ("offsets", "range"),
         ("empty", "Empty"),
         ("nonfinite", "Malformed"),
+        ("masked_nonfinite", "Malformed"),
     ],
 )
 def test_invalid_local_results_leave_original_candidates_intact(
@@ -227,6 +228,8 @@ def test_invalid_local_results_leave_original_candidates_intact(
             values[:] = 0.0
         if problem == "nonfinite":
             values.iloc[0, 0] = np.nan
+        if problem == "masked_nonfinite":
+            values.iloc[0, 5] = np.nan
         return values
 
     runtime.predict.side_effect = predict
@@ -271,6 +274,25 @@ def test_local_modifications_survive_residue_conversion_and_pin_export(analysis,
         "PEPTIDE",
     }
     runtime.predict.assert_called_once()
+
+
+def test_local_features_distinguish_positional_variants(analysis, runtime):
+    from optimhc.feature.spectral_similarity import SpectralSimilarityFeatureGenerator
+
+    pin = Path(analysis["inputFile"][0])
+    first, second = "M[UNIMOD:35]MPEPTIDE", "MM[UNIMOD:35]PEPTIDE"
+    pin.write_text(
+        pin.read_text().replace("MPEPTIDE", first, 1).replace("\tMPEPTIDE\t", f"\t{second}\t")
+    )
+    pipeline = Pipeline(analysis)
+    generator = SpectralSimilarityFeatureGenerator.from_config(
+        pipeline.read_input(), pipeline.config, {}
+    )
+    assert generator.generate_features().peptide.tolist() == [first, "PEPTIDE", second]
+    assert generator.get_full_data().peptide.tolist() == [first, "PEPTIDE", second]
+    requests = runtime.predict.call_args.args[0].sort_values("precursor_idx")
+    assert requests.sequence.tolist() == ["MMPEPTIDE", "PEPTIDE", "MMPEPTIDE"]
+    assert requests.mod_sites.tolist() == ["1", "", "2"]
 
 
 def test_missing_final_observation_prevents_weight_loading(analysis, runtime, koina, bundle):

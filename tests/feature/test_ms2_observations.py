@@ -1,5 +1,6 @@
 """Measured spectra are validated before any MS2 prediction."""
 
+import traceback
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -328,9 +329,19 @@ def test_selected_endpoint_is_reported_before_connection_and_errors_are_private(
     with pytest.raises(RuntimeError, match="Koina.*request") as caught:
         getattr(Pipeline(analysis), mode)()
     koina.return_value.predict.assert_called_once()
-    assert "PEPTIDE" not in caplog.text + str(caught.value)
+    assert "RuntimeError" in str(caught.value)
+    assert "PEPTIDE" not in caplog.text + "".join(traceback.format_exception(caught.value))
     assert caught.value.__suppress_context__
     koina.return_value.client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("error", [ConnectionError, ValueError])
+def test_initialization_errors_report_only_the_category(analysis, koina, mzml_files, error):
+    mzml_files({f"run_{run}.mzML": [(10, 2, [100.0, 200.0], [100.0, 30.0])] for run in "ab"})
+    koina.side_effect = error("private server message")
+    with pytest.raises(RuntimeError, match=error.__name__) as caught:
+        Pipeline(analysis).run()
+    assert "private server message" not in "".join(traceback.format_exception(caught.value))
 
 
 def test_out_of_range_canonical_site_cannot_disappear_in_projection(analysis, koina, mzml_files):

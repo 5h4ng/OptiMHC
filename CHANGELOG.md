@@ -19,7 +19,8 @@
 - Spectral similarity logs the model settings and unique MS2 request count.
   With `keepIntermediate: true` (the default), pipeline and experiment mode
   save one `intermediate_results/prediction_metadata.json` per analysis.
-  No MS2 fragment tables are exported automatically.
+  Only conditions that the model accepts distinguish requests and appear
+  in metadata and raw predictions. No MS2 fragment tables are exported automatically.
 - Run local MS2 prediction with the `alphapeptdeep` extra. In
   `prediction.ms2`, set `backend: alphapeptdeep`, `model: generic`, `instrument`
   and `collisionEnergy`. The first run downloads and verifies the default
@@ -52,8 +53,11 @@
   change peak counts and similarity scores even for a single observation.
 - Spectral similarity accepts predictions without fragment annotations.
   Missing, malformed and empty predictions now report distinct errors.
+  Nonfinite values stop the analysis even on masked ions. Koina failures
+  report the exception type without including server messages.
 - Python MS2 raw prediction views and CSV exports now list fragments once per
-  distinct request. Use `get_full_data()` for one comparison per candidate PSM.
+  distinct request. Both `generate_features()` and `get_full_data()` retain
+  candidate peptidoforms, including modification sites.
 - The Python package and CLI now read the version from installed package metadata.
 
 ### Deprecated
@@ -70,7 +74,7 @@
 - Repeated observations of one precursor no longer multiply predicted peak
   counts. Recompute spectral similarity features for affected PSMs.
 - Python batches now keep predictions at different collision energies,
-  instruments and fragmentation settings separate. Mixing those spectra
+  instruments and fragmentation settings separate when the model uses them. Mixing those spectra
   previously changed similarity scores.
 - Wheel installations now include the HLA-I and HLA-II matrices used for motif scoring.
 

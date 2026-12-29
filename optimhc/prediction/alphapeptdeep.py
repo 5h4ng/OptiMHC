@@ -16,14 +16,20 @@ from typing import IO, TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from optimhc.prediction.ms2 import MS2Prediction, pack_fragments, validate_request_ids
+from optimhc.prediction.ms2 import (
+    MS2_RESIDUES,
+    MS2Prediction,
+    pack_fragments,
+    validate_charge,
+    validate_dense_fragments,
+    validate_request_ids,
+)
 
 if TYPE_CHECKING:
     from peptdeep.model.ms2 import pDeepModel
 
 BUNDLE_SHA256 = "345cb24154843ad320181b6feaeaf6e7a284d88f1b52dfe9648e0aa5d594b958"
 MS2_SHA256 = "af337d4047639beca05e7def59bc4c55b063329cc2fb43c4130a1018992bb8a8"
-_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
 _INSTALL = "Local MS2 prediction requires optimhc[alphapeptdeep]."
 
 
@@ -39,15 +45,9 @@ def validate_local_candidates(rows: pd.DataFrame) -> None:
         try:
             if not 2 <= len(row.sequence) <= 198:
                 raise ValueError("Peptide length must be 2–198 residues.")
-            if set(row.sequence) - _RESIDUES:
+            if set(row.sequence) - MS2_RESIDUES:
                 raise ValueError("Unsupported residue.")
-            if (
-                isinstance(row.charge, bool)
-                or not isinstance(row.charge, (int, float))
-                or not 1 <= row.charge <= np.iinfo(np.int32).max
-                or int(row.charge) != row.charge
-            ):
-                raise ValueError("Expected a positive integer charge.")
+            validate_charge(row.charge)
             names = row.mods.split(";") if row.mods else []
             sites = row.mod_sites.split(";") if row.mod_sites else []
             if len(names) != len(sites):
@@ -130,6 +130,7 @@ class AlphaPeptDeepMS2Predictor:
             or not ordered.equals(rows.sort_values("frag_start_idx"))
         ):
             raise ValueError("Mismatched AlphaPeptDeep m/z and intensity fragment tables.")
+        validate_dense_fragments(mz.to_numpy(), intensity.to_numpy(), "AlphaPeptDeep")
         # Zero m/z masks unavailable neutral losses and fragment charges.
         intensity = intensity.mask(mz == 0, 0)
         fragments = pd.DataFrame(

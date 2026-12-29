@@ -144,7 +144,7 @@ def test_batches_returning_in_reverse_order_have_independent_fragment_widths(koi
         },
         index=[4, 1],
     )
-    result = transport.KoinaMS2Predictor("custom", "example.invalid", False).predict_ms2(requests)
+    result = transport.KoinaMS2Predictor(client).predict_ms2(requests)
     assert result.precursor_df["precursor_idx"].tolist() == [40, 12]
     assert result.precursor_df["flat_frag_start_idx"].tolist() == [0, 2]
     assert result.precursor_df["flat_frag_stop_idx"].tolist() == [2, 3]
@@ -152,7 +152,6 @@ def test_batches_returning_in_reverse_order_have_independent_fragment_widths(koi
         "mz": [100.0, 200.0, 300.0],
         "intensity": [1.0, 0.3, 1.0],
     }
-    client.client.close.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -165,6 +164,10 @@ def test_batches_returning_in_reverse_order_have_independent_fragment_widths(koi
         ({"intensities": [[1.0, 0.3], [0.0, 0.0001]]}, "Empty.*request 1"),
         ({"intensities": [[1.0, 0.3], [-0.1, 0.3]]}, "Malformed"),
         ({"intensities": [[1.0, 0.3], [float("inf"), 0.3]]}, "Malformed"),
+        (
+            {"mz": [[100.0, 200.0], [300.0, np.inf]], "intensities": [[1, 0.3], [1, -1]]},
+            "Malformed",
+        ),
         ({"intensities": None}, "Missing"),
     ],
 )
@@ -445,3 +448,42 @@ def test_generic_accepts_paired_terminal_and_residue_modifications(mzml_files, k
         "[UNIMOD:1]-CM[UNIMOD:35]PEP-[UNIMOD:2]",
         "Q[UNIMOD:28]PEP",
     ]
+
+
+@pytest.mark.parametrize("generic", [False, True])
+def test_only_declared_conditions_distinguish_requests_and_appear_in_outputs(
+    generic, koina, mzml_files
+):
+    client = koina.return_value
+    if generic:
+        client.model_inputs.update(
+            collision_energies=([-1, 1], "FP32"), instrument_types=([-1, 1], "BYTES")
+        )
+    mzml_files({"run.mzML": [(10, 2, [100, 200], [100, 30]), (11, 2, [100], [20])]})
+    generator = spectral_similarity.SpectralSimilarityFeatureGenerator(
+        spectrum_ids=[5, 3],
+        peptides=["PEPTIDE"] * 2,
+        charges=[2, 2],
+        scan_ids=[10, 11],
+        mz_file_paths=["run.mzML"] * 2,
+        model_type="AlphaPeptDeep_ms2_generic" if generic else "custom",
+        collision_energies=[28, 28 if generic else 30],
+        instruments=["QE", "QE" if generic else "Lumos"],
+        fragmentation_types=["HCD", "CID"],
+    )
+    features = generator.generate_features()
+    assert features["predicted_seen_nonzero"].tolist() == [2, 1]
+    submitted = client.predict.call_args.args[0]
+    assert len(submitted) == 1
+    assert set(submitted) == set(client.model_inputs)
+    raw = generator.get_raw_predictions()
+    assert len(raw) == 2
+    assert set(raw) == {*client.model_inputs, "mz", "intensities", "annotation"}
+    record = generator.prediction_metadata
+    assert record["unique_requests"] == 1
+    assert "fragmentation" not in record
+    if generic:
+        assert record["prediction_nce"] == 28 and record["instrument"] == "QE"
+    else:
+        assert "prediction_nce" not in record and "instrument" not in record
+    client.client.close.assert_called_once()

@@ -3,11 +3,42 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
+
+from optimhc.peptidoform import to_proforma
+
+MS2_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
+
+
+def validate_charge(charge: object) -> None:
+    """Require a positive integral charge representable by both MS2 backends."""
+    if (
+        isinstance(charge, bool)
+        or not isinstance(charge, (int, float))
+        or not (1 <= charge <= np.iinfo(np.int32).max and int(charge) == charge)
+    ):
+        raise ValueError("Expected a positive integer precursor charge.")
+
+
+def render_candidates(rows: pd.DataFrame) -> list[str]:
+    """Render paired sites once, before any legacy substitutions or sharing."""
+    peptides = []
+    for row in rows[["psm_id", "sequence", "mods", "mod_sites"]].itertuples(index=False):
+        try:
+            if bool(row.mods) != bool(row.mod_sites):
+                raise ValueError("Modification names and sites must be aligned.")
+            if row.mod_sites:
+                for site in map(int, row.mod_sites.split(";")):
+                    if not -1 <= site <= len(row.sequence):
+                        raise ValueError(f"Modification site {site} lies outside the peptide.")
+            peptides.append(to_proforma(row.sequence, row.mods, row.mod_sites))
+        except ValueError as error:
+            raise ValueError(f"MS2 candidate {row.psm_id}: {error}") from error
+    return peptides
 
 
 @dataclass(frozen=True)
@@ -77,6 +108,13 @@ def predict_candidates(
     result = predictor.predict_ms2(requests)
     result.validate(requests)
     return result, mapping
+
+
+def validate_dense_fragments(mz: NDArray[Any], intensity: NDArray[Any], context: str) -> None:
+    """Check model values before padding or unavailable ions can hide invalid cells."""
+    for values in (mz, intensity):
+        if values.dtype.kind not in "iuf" or not np.isfinite(values).all():
+            raise ValueError(f"Malformed fragments for {context}: expected finite numbers.")
 
 
 def pack_fragments(

@@ -96,7 +96,7 @@ def runtime(monkeypatch, peaks):
         return values
 
     def masses(rows, labels, reference_fragment_df):
-        values = reference_fragment_df * 0
+        values = pd.DataFrame(0.0, index=reference_fragment_df.index, columns=labels)
         for row in rows.itertuples():
             data = peaks[row.charge][0]
             values.iloc[row.frag_start_idx : row.frag_start_idx + len(data), 0] = data

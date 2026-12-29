@@ -13,7 +13,12 @@ from koinapy import Koina
 
 from optimhc.core.ms2_config import KOINA_GENERIC, validate_koina_endpoint
 from optimhc.peptidoform import to_proforma
-from optimhc.prediction.ms2 import MS2Prediction, pack_fragments
+from optimhc.prediction.ms2 import (
+    MS2Prediction,
+    pack_fragments,
+    predict_candidates,
+    validate_dense_fragments,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,51 +94,63 @@ def _check_deployment(model: Koina, generic: bool, inputs: pd.DataFrame) -> None
             raise ValueError(f"Missing or incompatible Koina output {name}.")
 
 
+def predict_koina_candidates(
+    candidates: pd.DataFrame, *, model_name: str, url: str, ssl: bool
+) -> tuple[MS2Prediction, pd.Series]:
+    """Bind one deployment and share requests only by its applicable conditions."""
+    validate_koina_endpoint(url, ssl)
+    logger.info("Connecting to Koina at %s (TLS=%s), model %s", url, ssl, model_name)
+    try:
+        model = Koina(model_name, url, ssl=ssl)
+    except Exception as error:
+        raise RuntimeError(
+            f"Could not initialize Koina model {model_name} at {url} ({type(error).__name__})."
+        ) from None
+    try:
+        _check_deployment(model, model_name == KOINA_GENERIC, koina_inputs(candidates))
+        unused = [
+            field
+            for field, name in _INPUTS.items()
+            if field != "charge" and field in candidates and name not in model.model_inputs
+        ]
+        return predict_candidates(KoinaMS2Predictor(model), candidates.drop(columns=unused))
+    finally:
+        model.client.close()
+
+
 @dataclass(frozen=True)
 class KoinaMS2Predictor:
     """Koina responses have no IDs and must preserve order within each submission."""
 
-    model: str
-    url: str
-    ssl: bool
+    model: Koina
 
     def predict_ms2(self, precursor_df: pd.DataFrame) -> MS2Prediction:
-        inputs = koina_inputs(precursor_df)
-        validate_koina_endpoint(self.url, self.ssl)
-        logger.info("Connecting to Koina at %s (TLS=%s), model %s", self.url, self.ssl, self.model)
-        try:
-            model = Koina(self.model, self.url, ssl=self.ssl)
-        except Exception:
-            raise RuntimeError(
-                f"Could not initialize Koina model {self.model} at {self.url}."
-            ) from None
-        try:
-            _check_deployment(model, self.model == KOINA_GENERIC, inputs)
-            inputs = inputs[list(model.model_inputs)]
-            size = model.batchsize
+        model = self.model
+        inputs = koina_inputs(precursor_df)[list(model.model_inputs)]
+        size = model.batchsize
 
-            def submit(start: int) -> tuple[pd.DataFrame, list[int]]:
-                batch = inputs.iloc[start : start + size]
-                request = precursor_df["precursor_idx"].iat[start]
-                context = f"Koina batch starting at request {request}"
-                try:
-                    response = model.predict(
-                        batch, df_output=False, mode="sync", disable_progress_bar=True
-                    )
-                except Exception:
-                    # Server errors can echo an entire batch of peptide sequences.
-                    raise RuntimeError(f"{context} failed during prediction.") from None
-                return _decode_batch(response, len(batch), context)
+        def submit(start: int) -> tuple[pd.DataFrame, list[int]]:
+            batch = inputs.iloc[start : start + size]
+            request = precursor_df["precursor_idx"].iat[start]
+            context = f"Koina batch starting at request {request}"
+            try:
+                response = model.predict(
+                    batch, df_output=False, mode="sync", disable_progress_bar=True
+                )
+            except Exception as error:
+                # Server errors can echo an entire batch of peptide sequences.
+                raise RuntimeError(
+                    f"{context} failed during prediction ({type(error).__name__})."
+                ) from None
+            return _decode_batch(response, len(batch), context)
 
-            # map yields submission order even when a later response arrives first.
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                results = pool.map(submit, range(0, len(inputs), size))
-                tables, widths = zip(*results)
-            return pack_fragments(
-                precursor_df, pd.concat(tables, ignore_index=True), np.concatenate(widths)
-            )
-        finally:
-            model.client.close()
+        # map yields submission order even when a later response arrives first.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = pool.map(submit, range(0, len(inputs), size))
+            tables, widths = zip(*results)
+        return pack_fragments(
+            precursor_df, pd.concat(tables, ignore_index=True), np.concatenate(widths)
+        )
 
 
 def _decode_batch(
@@ -150,8 +167,7 @@ def _decode_batch(
         raise ValueError(f"Missing predicted spectra for {context}")
     if len(mz) > expected:
         raise ValueError(f"Duplicate or unexpected predicted spectra for {context}")
-    if mz.dtype.kind not in "iuf" or intensity.dtype.kind not in "iuf":
-        raise ValueError(f"Malformed nonnumeric fragments for {context}")
+    validate_dense_fragments(mz, intensity, context)
     # The generic model pads with (-1, -1). A masked ion may retain its m/z.
     masked = (intensity == -1) & ((mz == -1) | (mz >= 0))
     fragments = pd.DataFrame({"mz": mz[~masked], "intensity": intensity[~masked]})

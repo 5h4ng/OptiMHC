@@ -9,10 +9,10 @@ import numpy as np
 import pandas as pd
 
 from optimhc.core.ms2_config import KOINA_GENERIC, KOINA_INSTRUMENTS
-from optimhc.peptidoform import modification_ids, to_proforma
+from optimhc.peptidoform import modification_ids
+from optimhc.prediction.ms2 import MS2_RESIDUES, validate_charge
 
 _TAG = re.compile(r"\[UNIMOD:([0-9]+)\]")
-_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
 
 
 @cache
@@ -64,28 +64,11 @@ def _check_peptide(peptide: str) -> None:
                     raise ValueError("Expected a separator after modification at site 0.")
                 pos += 1
             continue
-        if peptide[pos] not in _RESIDUES or site == -1:
+        if peptide[pos] not in MS2_RESIDUES or site == -1:
             raise ValueError(f"Unsupported residue at site {site + 1}.")
         site, tagged, pos = site + 1, False, pos + 1
     if length < 2:
         raise ValueError("Peptide length must be at least two residues.")
-
-
-def render_candidates(rows: pd.DataFrame) -> list[str]:
-    """Render paired sites once, before any legacy substitutions or sharing."""
-    peptides = []
-    for row in rows[["psm_id", "sequence", "mods", "mod_sites"]].itertuples(index=False):
-        try:
-            if bool(row.mods) != bool(row.mod_sites):
-                raise ValueError("Modification names and sites must be aligned.")
-            if row.mod_sites:
-                for site in map(int, row.mod_sites.split(";")):
-                    if not -1 <= site <= len(row.sequence):
-                        raise ValueError(f"Modification site {site} lies outside the peptide.")
-            peptides.append(to_proforma(row.sequence, row.mods, row.mod_sites))
-        except ValueError as error:
-            raise ValueError(f"Koina candidate {row.psm_id}: {error}") from error
-    return peptides
 
 
 def validate_candidates(rows: pd.DataFrame, model: str) -> None:
@@ -93,13 +76,7 @@ def validate_candidates(rows: pd.DataFrame, model: str) -> None:
     generic = model == KOINA_GENERIC
     for row in rows.itertuples(index=False):
         try:
-            charge = row.charge
-            if (
-                isinstance(charge, bool)
-                or not isinstance(charge, (int, float))
-                or not (1 <= charge <= np.iinfo(np.int32).max and int(charge) == charge)
-            ):
-                raise ValueError("Expected a positive integer precursor charge.")
+            validate_charge(row.charge)
             if generic or "nce" in rows:
                 nce = getattr(row, "nce", None)
                 if (
@@ -112,6 +89,6 @@ def validate_candidates(rows: pd.DataFrame, model: str) -> None:
                 instrument = getattr(row, "instrument", None)
                 if not isinstance(instrument, str) or instrument.upper() not in KOINA_INSTRUMENTS:
                     raise ValueError("Unsupported or missing instrument.")
-                _check_peptide(row.sequence)
+                _check_peptide(row.model_peptide)
         except ValueError as error:
             raise ValueError(f"Koina candidate {row.psm_id}: {error}") from error

@@ -104,7 +104,10 @@ prediction NCE and number of unique requests. For example, two scans of
 the same peptidoform at the same charge and prediction settings count as
 one request (`unique_requests: 1`) and two candidate comparisons. Koina
 records include the endpoint, TLS setting and `unknown` for the remote
-version. Local records include the device used and the checkpoint source
+version. Only conditions declared by the Koina model distinguish requests
+and appear in the record and raw predictions. For example, two candidates
+that differ only in prediction NCE share one request when a custom model
+accepts only peptidoform and charge. Local records include the device used and the checkpoint source
 and SHA-256. The record excludes peptide sequences and credentials.
 
 OptiMHC never exports MS2 fragments automatically. The
@@ -142,7 +145,7 @@ The Python generator accepts per-candidate prediction settings. Earlier
 versions could combine fragments from different prediction energies and
 give both candidates the same similarity score. Predictions now share
 fragments only when the effective peptidoform, charge, prediction NCE,
-instrument and fragmentation settings agree within one model and deployment.
+instrument and fragmentation settings used by the model agree within one deployment.
 Each candidate still uses its own observed spectrum.
 
 If several predicted peaks tie at the `numTopPeaks` cutoff, lower m/z now
@@ -211,7 +214,8 @@ each batch. A server that silently reorders rows within a response cannot
 be detected.
 
 OptiMHC treats Koina intensities as linear relative intensities and preserves
-the model's normalization. For both backends, after removing padding and masked ions, OptiMHC retains
+the model's normalization. Both backends reject nonfinite m/z or intensity
+values before removing padding and masked ions. OptiMHC then retains
 only intensities strictly greater than 0.0001, without rescaling. Distinct
 ions with the same m/z remain separate. A missing or empty prediction stops
 the analysis. A valid prediction with no matching observed peaks gives zero
