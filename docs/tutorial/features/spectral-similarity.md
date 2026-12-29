@@ -90,6 +90,29 @@ The local model accepts `QE`, `Lumos`, `timsTOF`, `SciexTOF` and `ThermoTOF`
 charge. OptiMHC checks modification names and sites before loading the weights.
 It passes sequences, modifications and positions separately to AlphaPeptDeep.
 
+## Prediction record
+
+OptiMHC logs the MS2 prediction settings once per analysis. With the default
+`keepIntermediate: true`, it also saves the record in
+`<outputDir>/<experimentName>/intermediate_results/prediction_metadata.json`.
+All [experiments](../workflow.md#experiment-mode) share this file and the
+same generated features. To compare two prediction backends, run separate
+analyses with different output directories.
+
+The `ms2` entry lists the backend, model, software versions, instrument,
+prediction NCE and number of unique requests. For example, two scans of
+the same peptidoform at the same charge and prediction settings count as
+one request (`unique_requests: 1`) and two candidate comparisons. Koina
+records include the endpoint, TLS setting and `unknown` for the remote
+version. Local records include the device used and the checkpoint source
+and SHA-256. The record excludes peptide sequences and credentials.
+
+OptiMHC never exports MS2 fragments automatically. The
+[binding prediction table](binding-affinity.md#binding-affinity-intermediate-results)
+is written separately when binding predictions are available. Set
+`keepIntermediate: false` to skip both files while retaining the log,
+features and rescoring results. Existing intermediate files are left in place.
+
 ## Migrating existing analyses
 
 During 0.x, you can migrate the directory and model in either order.

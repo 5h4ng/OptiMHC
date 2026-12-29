@@ -32,7 +32,7 @@ optimhc pipeline --config config.yaml
 | `numProcesses` | Integer | `4` | Worker processes used by supported steps. |
 | `showProgress` | Boolean | `true` | Display progress information. |
 | `logLevel` | String | `INFO` | Logging level. |
-| `keepIntermediate` | Boolean | `true` | Write supported intermediate prediction tables. |
+| `keepIntermediate` | Boolean | `true` | Save the [MS2 prediction record](../tutorial/features/spectral-similarity.md#prediction-record) and available binding predictions. |
 | `toFlashLFQ` | Boolean | `true` | Write peptides passing `rescore.testFDR` in FlashLFQ format. |
 | `retentionTimeColumn` | String | Auto-detected | PIN column containing retention time. |
 | `allele` | List | `[]` | HLA alleles used for binding predictions and motif scores. |

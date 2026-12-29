@@ -59,6 +59,7 @@ threshold to the PSM table.
 - **FlashLFQ file** — accepted peptides in quantification-ready format (when
   `toFlashLFQ: true`). Retention time is written in minutes; missing calculated masses are
   derived from the normalized peptidoform.
+- **[MS2 prediction record](features/spectral-similarity.md#prediction-record)** — one shared `prediction_metadata.json` when `SpectralSimilarity` and `keepIntermediate` are enabled.
 - **BA Parquet intermediate results** — best binding prediction per peptide and predictor, documented under [Binding-Affinity Intermediate Results](features/binding-affinity.md#binding-affinity-intermediate-results).
 
 ### Visualizations

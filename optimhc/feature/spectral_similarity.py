@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import re
@@ -15,6 +16,7 @@ from optimhc.parser.ms2 import read_ms2_observations
 from optimhc.peptidoform import to_proforma
 from optimhc.prediction.koina import KoinaMS2Predictor, raw_predictions
 from optimhc.prediction.koina_inputs import render_candidates, validate_candidates
+from optimhc.prediction.metadata import ms2_metadata
 from optimhc.prediction.ms2 import MS2Prediction, MS2Predictor, predict_candidates
 
 logger = logging.getLogger(__name__)
@@ -93,6 +95,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         self.scan_ids = scan_ids
         self.mz_file_paths = mz_file_paths
         self.model_type = model_type
+        self._backend = "koina"
         self.collision_energies = collision_energies
         self.instruments = instruments
         self.fragmentation_types = fragmentation_types
@@ -104,6 +107,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         self.tolerance_ppm = tolerance_ppm
         self.results = None
         self._prediction: MS2Prediction | None = None
+        self.prediction_metadata: dict[str, object] | None = None
         self._predictor = (
             KoinaMS2Predictor(model_type, url, ssl) if _predictor is None else _predictor
         )
@@ -637,6 +641,10 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         logger.info(
             f"Successfully generated spectral similarity features for {len(result_df)} PSMs"
         )
+        self.prediction_metadata = ms2_metadata(
+            prediction, self._backend, self.model_type, self.url, self.ssl
+        )
+        logger.info("MS2 prediction: %s", json.dumps(self.prediction_metadata))
         self._prediction = prediction
         return result_df
 
@@ -724,6 +732,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             tolerance_ppm=params.get("tolerance", 20),
         )
 
+        generator._backend = settings.backend
         # Legacy substitutions can change the rendered peptidoform used for sharing.
         if predictor is None:
             generator._precursors["model_peptide"] = generator.df["processed_peptide"]

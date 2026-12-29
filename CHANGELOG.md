@@ -16,6 +16,10 @@
 
 ### Added
 
+- Spectral similarity logs the model settings and unique MS2 request count.
+  With `keepIntermediate: true` (the default), pipeline and experiment mode
+  save one `intermediate_results/prediction_metadata.json` per analysis.
+  No MS2 fragment tables are exported automatically.
 - Run local MS2 prediction with the `alphapeptdeep` extra. In
   `prediction.ms2`, set `backend: alphapeptdeep`, `model: generic`, `instrument`
   and `collisionEnergy`. The first run downloads and verifies the default

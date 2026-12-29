@@ -6,7 +6,6 @@ import sys
 import urllib.request
 import zipfile
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -55,70 +54,6 @@ def analysis(tmp_path, mzml_files, monkeypatch):
         },
         "featureGenerator": [{"name": "SpectralSimilarity"}],
     }
-
-
-@pytest.fixture
-def peaks():
-    # Two ions tie at the top-two boundary. Only the lower m/z matches.
-    return {
-        2: ([100.0, 300.0, 200.0, 600.0, 700.0, 800.0], [1.0, 0.3, 0.3, 0.00009, 0.0001, 0.00011]),
-        1: ([400.0, 500.0], [1.0, 0.5]),
-    }
-
-
-@pytest.fixture
-def runtime(monkeypatch, peaks):
-    """Simulate the dense pDeepModel and AlphaBase output for unequal lengths."""
-    labels = [
-        "b_z1",
-        "b_z2",
-        "y_z1",
-        "y_z2",
-        "b_modloss_z1",
-        "b_modloss_z2",
-        "y_modloss_z1",
-        "y_modloss_z2",
-    ]
-    model = Mock(charged_frag_types=labels)
-    model.device.type = "cpu"
-    model.model.supported_charged_frag_types = labels
-
-    def predict(rows):
-        rows["nAA"] = rows.sequence.str.len()
-        rows.sort_values("nAA", inplace=True, ignore_index=True)
-        rows["frag_stop_idx"] = (rows.nAA - 1).cumsum()
-        rows["frag_start_idx"] = rows.frag_stop_idx - rows.nAA + 1
-        values = pd.DataFrame(0.0, columns=labels, index=range(rows.frag_stop_idx.iloc[-1]))
-        for row in rows.itertuples():
-            data = peaks[row.charge][1]
-            values.iloc[row.frag_start_idx : row.frag_start_idx + len(data), 0] = data
-            values.iloc[row.frag_start_idx, 5] = 0.9  # Masked neutral loss.
-        return values
-
-    def masses(rows, labels, reference_fragment_df):
-        values = reference_fragment_df * 0
-        for row in rows.itertuples():
-            data = peaks[row.charge][0]
-            values.iloc[row.frag_start_idx : row.frag_start_idx + len(data), 0] = data
-        return values
-
-    model.predict.side_effect = predict
-    torch = Mock()
-    torch.load.return_value = {"weight": np.ones(1)}
-    torch.isfinite.side_effect = np.isfinite
-    modifications = {"Oxidation@M", "Acetyl@Any_N-term", "Amidated@Any_C-term"}
-    modules = {
-        "peptdeep.settings": SimpleNamespace(MOD_TO_FEATURE=modifications),
-        "alphabase.constants.modification": SimpleNamespace(MOD_MASS=modifications),
-        "torch": torch,
-        "peptdeep.model.ms2": SimpleNamespace(pDeepModel=Mock(return_value=model)),
-        "alphabase.peptide.fragment": SimpleNamespace(
-            create_fragment_mz_dataframe=Mock(side_effect=masses)
-        ),
-    }
-    for name, module in modules.items():
-        monkeypatch.setitem(sys.modules, name, module)
-    return model
 
 
 def test_explicit_checkpoint_runs_offline_without_a_base_cache(analysis, runtime, koina, bundle):
@@ -531,3 +466,35 @@ def test_inactive_local_prediction_skips_the_cache(analysis, runtime, bundle):
     bundle.assert_not_called()
     runtime.predict.assert_not_called()
     assert not (Path.home() / ".cache/optimhc").exists()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_local_model_lifetime_ends_after_prediction(analysis, runtime, monkeypatch, fail):
+    import gc
+    import weakref
+
+    models = []
+
+    class Model:
+        def __init__(self, device):
+            models.append(weakref.ref(self))
+            self.device = runtime.device
+            self.model = runtime.model
+            self.charged_frag_types = runtime.charged_frag_types
+
+        def predict(self, rows):
+            if fail:
+                raise RuntimeError("prediction failed")
+            return runtime.predict(rows)
+
+    monkeypatch.setattr(sys.modules["peptdeep.model.ms2"], "pDeepModel", Model)
+    pipeline = Pipeline(analysis)
+    psms = pipeline.read_input()
+    if fail:
+        with pytest.raises(RuntimeError, match="prediction failed"):
+            generate_features(psms, pipeline.config)
+    else:
+        generated = generate_features(psms, pipeline.config)
+        assert generated.ms2_metadata["unique_requests"] == 2
+    gc.collect()
+    assert len(models) == 1 and models[0]() is None

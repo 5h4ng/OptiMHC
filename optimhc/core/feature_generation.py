@@ -25,10 +25,11 @@ _GENERATOR_MODULES = {
 
 @dataclass(frozen=True)
 class FeatureGenerationResult:
-    """Feature column groups and saved prediction tables."""
+    """Feature groups, optional binding tables and the analysis-level MS2 record."""
 
     feature_groups: dict[str, tuple[str, ...]]
     raw_predictions: dict[str, pd.DataFrame]
+    ms2_metadata: dict[str, object] | None = None
 
 
 def select_feature_groups(
@@ -69,8 +70,8 @@ def generate_features(psms, config):
     Returns
     -------
     FeatureGenerationResult
-        Generator-to-column groups for experiment selection and optional raw
-        binding predictions for intermediate output.
+        Generator-to-column groups for experiment selection, the MS2 settings
+        when active and optional binding predictions for intermediate output.
 
     Each configured generator name must be registered. After ``apply()``, the
     columns added to ``psms`` must exactly match the generator's declared groups,
@@ -79,6 +80,7 @@ def generate_features(psms, config):
     feature_generators = config.get("featureGenerator", None)
     feature_groups = {"Original": tuple(psms.feature_columns)}
     raw_predictions = {}
+    ms2_metadata = None
     if not feature_generators:
         return FeatureGenerationResult(feature_groups, raw_predictions)
 
@@ -123,6 +125,9 @@ def generate_features(psms, config):
             {group: tuple(columns) for group, columns in declared_groups.items()}
         )
 
+        if name == "SpectralSimilarity":
+            ms2_metadata = generator.prediction_metadata
+
         if keep_intermediate and name in _BINDING_GENERATORS:
             predictions = generator.raw_predictions
             if predictions is not None:
@@ -131,7 +136,7 @@ def generate_features(psms, config):
         del generator
         gc.collect()
 
-    return FeatureGenerationResult(feature_groups, raw_predictions)
+    return FeatureGenerationResult(feature_groups, raw_predictions, ms2_metadata)
 
 
 def _build_ba_parquet(raw_predictions, output_path):
