@@ -1,6 +1,7 @@
 import logging
 import os
 from copy import deepcopy
+from typing import Any, TextIO
 
 import yaml
 
@@ -64,6 +65,54 @@ def _deep_merge(default, override):
     return result
 
 
+class _ConfigLoader(yaml.SafeLoader):
+    """Track repeated explicit keys separately from legal YAML merge overrides."""
+
+    def __init__(self, stream: TextIO) -> None:
+        super().__init__(stream)
+        self.repeated: set[yaml.ScalarNode] = set()
+        self.mappings: dict[int, yaml.MappingNode] = {}
+
+    def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:
+        node = super().compose_mapping_node(anchor)
+        seen = set()
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                if key.value in seen:
+                    self.repeated.add(key)
+                seen.add(key.value)
+        return node
+
+    def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
+        value = super().construct_object(node, deep)
+        if isinstance(value, dict):
+            self.mappings[id(value)] = node
+        return value
+
+    def check_duplicates(self, mapping: object, keys: set[str] | None = None) -> None:
+        if not isinstance(mapping, dict):
+            return
+        for key, _ in self.mappings[id(mapping)].value:
+            if key in self.repeated and (keys is None or key.value in keys):
+                raise ValueError(f"Duplicate MS2 configuration key {key.value!r}.")
+
+    def construct_document(self, node: yaml.Node) -> Any:
+        config = super().construct_document(node)
+        if self.repeated and isinstance(config, dict):
+            for entry in config.get("featureGenerator") or []:
+                if isinstance(entry, dict) and entry.get("name") == "SpectralSimilarity":
+                    self.check_duplicates(
+                        config, {"featureGenerator", "prediction", "mzmlDir", "modificationMap"}
+                    )
+                    self.check_duplicates(entry, {"name", "params"})
+                    self.check_duplicates(entry.get("params"))
+                    prediction = config.get("prediction")
+                    if isinstance(prediction, dict):
+                        self.check_duplicates(prediction, {"ms2"})
+                        self.check_duplicates(prediction.get("ms2"))
+        return config
+
+
 def load_config(config_path):
     """
     Load and parse a configuration file using YAML.
@@ -81,7 +130,7 @@ def load_config(config_path):
     """
     logger.info(f"Loading configuration from {config_path}")
     with open(config_path, "r") as f:
-        user_config = yaml.safe_load(f)
+        user_config = yaml.load(f, Loader=_ConfigLoader)
 
     config = _deep_merge(DEFAULT_CONFIG, user_config)
 
@@ -163,9 +212,7 @@ class Config:
         if config_source is None:
             self._config = deepcopy(DEFAULT_CONFIG)
         elif isinstance(config_source, str):
-            with open(config_source, "r") as f:
-                user_config = yaml.safe_load(f)
-            self._config = _deep_merge(DEFAULT_CONFIG, user_config)
+            self._config = load_config(config_source)
         elif isinstance(config_source, dict):
             self._config = _deep_merge(DEFAULT_CONFIG, config_source)
         else:

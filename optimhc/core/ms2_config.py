@@ -35,6 +35,14 @@ class MS2Settings:
 
 def resolve_ms2(config: Config | dict[str, Any], params: dict[str, Any]) -> MS2Settings:
     """Resolve the active model independently of the mzML directory."""
+    misplaced = ("prediction.ms2", "ms2", "backend", "modelPath", "device")
+    if any(key in config for key in misplaced) or any(
+        isinstance(entry, dict)
+        and entry.get("name") == "SpectralSimilarity"
+        and any(key in entry for key in ("prediction", *misplaced))
+        for entry in config.get("featureGenerator") or []
+    ):
+        raise ValueError("Nest prediction.ms2 under the top-level prediction mapping.")
     if not isinstance(params, dict):
         raise ValueError("SpectralSimilarity.params must be a mapping.")
     if ("mzmlDir" in config) == ("mzmlDir" in params):

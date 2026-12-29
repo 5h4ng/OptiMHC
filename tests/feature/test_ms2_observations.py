@@ -6,9 +6,10 @@ from unittest.mock import Mock
 
 import pandas as pd
 import pytest
+import yaml
 from pyteomics import mzml
 
-from optimhc.core.config import Config
+from optimhc.core.config import Config, load_config
 from optimhc.core.feature_generation import generate_features
 from optimhc.core.pipeline import Pipeline
 
@@ -401,4 +402,86 @@ def test_invalid_legacy_options_stop_before_connection(analysis, koina, key, val
     analysis["featureGenerator"][0]["params"][key] = value
     with pytest.raises(ValueError, match=key):
         Pipeline(analysis)
+    koina.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["run", "run_experiments"])
+@pytest.mark.parametrize("location", ["prediction.ms2", "generator", "ms2", "backend"])
+def test_misplaced_local_settings_never_reach_legacy_koina(
+    analysis, koina, mzml_files, mode, location
+):
+    mzml_files({f"run_{run}.mzML": [(10, 2, [100.0, 200.0], [100.0, 30.0])] for run in "ab"})
+    local = {
+        "backend": "alphapeptdeep",
+        "model": "generic",
+        "instrument": "QE",
+        "collisionEnergy": 28,
+    }
+    if location == "generator":
+        analysis["featureGenerator"][0]["prediction"] = {"ms2": local}
+    else:
+        analysis[location] = local["backend"] if location == "backend" else local
+    koina.side_effect = AssertionError("unexpected remote connection")
+    with pytest.raises(ValueError, match=r"prediction.ms2"):
+        getattr(Pipeline(analysis), mode)()
+    koina.assert_not_called()
+
+
+@pytest.mark.parametrize("loader", [Config, load_config])
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        "prediction: {ms2: {backend: private}}\nprediction: {ms2: {backend: koina}}",
+        "prediction: {ms2: {backend: private}, ms2: {backend: koina}}",
+        "prediction: {ms2: {backend: private, backend: koina}}",
+        "mzmlDir: private\nmzmlDir: .",
+        "featureGenerator: [{name: SpectralSimilarity, params: {model: private, model: custom}}]",
+        "featureGenerator: [{name: SpectralSimilarity, params: {mzmlDir: private, mzmlDir: .}}]",
+    ],
+)
+def test_duplicate_active_yaml_settings_are_rejected_without_values(tmp_path, loader, duplicate):
+    config = tmp_path / "input.yaml"
+    prefix = (
+        ""
+        if duplicate.startswith("featureGenerator")
+        else "featureGenerator: [{name: SpectralSimilarity}]\n"
+    )
+    config.write_text(prefix + duplicate)
+    with pytest.raises(ValueError, match="Duplicate") as caught:
+        loader(str(config))
+    assert "private" not in str(caught.value)
+
+
+@pytest.mark.parametrize("loader", [Config, load_config])
+def test_yaml_merges_and_inactive_settings_keep_their_existing_behavior(tmp_path, loader):
+    config = tmp_path / "input.yaml"
+    config.write_text(
+        "defaults: &model {backend: alphapeptdeep, device: auto}\n"
+        "prediction: {ms2: {<<: *model, device: cpu}}\n"
+        "featureGenerator: [{name: SpectralSimilarity}]\n"
+    )
+    assert loader(str(config))["prediction"]["ms2"] == {
+        "backend": "alphapeptdeep",
+        "device": "cpu",
+    }
+    config.write_text(
+        "prediction: {ms2: {backend: alphapeptdeep, backend: koina}}\n"
+        "featureGenerator: [{name: Basic}]\n"
+    )
+    assert loader(str(config))["prediction"]["ms2"]["backend"] == "koina"
+
+
+@pytest.mark.parametrize("mode", ["run", "run_experiments"])
+def test_duplicate_yaml_cannot_override_local_selection(analysis, koina, mzml_files, mode):
+    mzml_files({f"run_{run}.mzML": [(10, 2, [100.0, 200.0], [100.0, 30.0])] for run in "ab"})
+    del analysis["featureGenerator"][0]["params"]["model"]
+    path = Path("input.yaml")
+    path.write_text(
+        yaml.safe_dump(analysis)
+        + "prediction:\n"
+        + "  ms2: {backend: alphapeptdeep, model: generic, instrument: QE, collisionEnergy: 28}\n"
+        + "  ms2: {backend: koina, model: AlphaPeptDeep_ms2_generic, instrument: QE, collisionEnergy: 28}\n"
+    )
+    with pytest.raises(ValueError, match="Duplicate.*ms2"):
+        getattr(Pipeline(str(path)), mode)()
     koina.assert_not_called()

@@ -44,7 +44,9 @@
 - Koina now defaults to `koina.wilhelmlab.org:443` over TLS when the URL
   is omitted from YAML. OptiMHC reports the endpoint before connecting,
   checks generic model inputs for every candidate and verifies server
-  tensor declarations before sending peptide data.
+  tensor declarations before sending peptide data. Active MS2 configurations
+  with duplicate or misplaced model settings now fail before connection.
+  Nest `ms2` under the top-level `prediction` key.
 - Spectral similarity validates all requested MS/MS spectra before prediction.
   Missing, duplicate or malformed observations and conflicting precursor
   charges stop the analysis. If measured charge is absent, OptiMHC warns

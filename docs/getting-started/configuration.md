@@ -115,7 +115,10 @@ featureGenerator:
       numTopPeaks: 36
 ```
 
-Select `SpectralSimilarity` once. In `prediction.ms2`, specify the backend,
+Select `SpectralSimilarity` once. The notation `prediction.ms2` means an
+`ms2` mapping nested under the top-level `prediction` key, as shown above.
+OptiMHC rejects a literal `prediction.ms2` key, a prediction block inside
+the generator entry and duplicate active MS2 keys. Specify the backend,
 model, instrument and one numeric prediction NCE (`collisionEnergy`).
 To keep peptide data on your machine, follow the [local AlphaPeptDeep example](../tutorial/features/spectral-similarity.md#local-ms2-prediction).
 With `backend: koina`, the server receives the modified peptide sequences, charges, instrument and NCE
