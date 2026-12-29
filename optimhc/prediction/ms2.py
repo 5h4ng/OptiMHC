@@ -16,6 +16,8 @@ class MS2Prediction:
 
     precursor_df: pd.DataFrame
     fragment_df: pd.DataFrame
+    device: str | None = None
+    weight_source: str | None = None
 
     def validate(self, requests: pd.DataFrame) -> None:
         """Require complete request coverage and a partition of the fragment table."""
@@ -81,6 +83,9 @@ def pack_fragments(
     precursors: pd.DataFrame,
     fragments: pd.DataFrame,
     counts: NDArray[np.int64],
+    *,
+    device: str | None = None,
+    weight_source: str | None = None,
 ) -> MS2Prediction:
     """Filter decoded ions once on the model's linear scale and pack contiguous ranges."""
     rows = precursors.reset_index(drop=True)
@@ -109,4 +114,4 @@ def pack_fragments(
     stops = np.cumsum(np.r_[False, keep])[boundaries]
     rows["flat_frag_start_idx"] = np.r_[0, stops[:-1]]
     rows["flat_frag_stop_idx"] = stops
-    return MS2Prediction(rows, fragments.loc[keep].reset_index(drop=True))
+    return MS2Prediction(rows, fragments.loc[keep].reset_index(drop=True), device, weight_source)

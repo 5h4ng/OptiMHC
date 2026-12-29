@@ -29,12 +29,21 @@ uv sync --locked
 
 ## Optional local MS2 prediction
 
-For local AlphaPeptDeep prediction, install the extra from the project root
-with `pip install -e ".[alphapeptdeep]"` or `uv sync --locked --extra alphapeptdeep`.
-With uv, include `--extra alphapeptdeep` on subsequent `uv run` commands.
+From the project root, install the locked dependencies with the optional
+AlphaPeptDeep extra.
+
+```bash
+uv sync --locked --extra alphapeptdeep
+uv run --locked --extra alphapeptdeep optimhc --help
+```
+
+Include `--extra alphapeptdeep` on subsequent `uv run` commands. With a
+current pip, you can also run `python -m pip install -e ".[alphapeptdeep]"`.
+If pip fails while resolving PyVCF, use the locked uv installation above.
+
 See [local MS2 prediction](../tutorial/features/spectral-similarity.md#local-ms2-prediction)
-for the checkpoint and configuration. Basic, Koina and DeepLC work with the
-base installation.
+for default weights, offline use and device selection. Basic, Koina and DeepLC
+work with the base installation.
 
 ## NetMHCpan / NetMHCIIpan Setup
 

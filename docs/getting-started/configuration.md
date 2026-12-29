@@ -117,7 +117,7 @@ featureGenerator:
 
 Select `SpectralSimilarity` once. In `prediction.ms2`, specify the backend,
 model, instrument and one numeric prediction NCE (`collisionEnergy`).
-For offline prediction, follow the [local AlphaPeptDeep example](../tutorial/features/spectral-similarity.md#local-ms2-prediction).
+To keep peptide data on your machine, follow the [local AlphaPeptDeep example](../tutorial/features/spectral-similarity.md#local-ms2-prediction).
 With `backend: koina`, the server receives the modified peptide sequences, charges, instrument and NCE
 at `koina.wilhelmlab.org:443` over TLS by default. Set `url` and `ssl` in
 the same block to use a self-hosted endpoint. See the

@@ -702,8 +702,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
                 validate_local_candidates,
             )
 
-            assert settings.model_path is not None
-            predictor = AlphaPeptDeepMS2Predictor(settings.model_path)
+            predictor = AlphaPeptDeepMS2Predictor(settings.model_path, settings.device)
         generator = cls(
             _predictor=predictor,
             spectrum_ids=psms.df["psm_id"].tolist(),

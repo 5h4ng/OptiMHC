@@ -50,11 +50,8 @@ A failed selection or prediction stops the analysis.
 ## Local MS2 prediction
 
 [Install the optional extra](../../getting-started/installation.md#optional-local-ms2-prediction)
-and supply a trusted generic MS2 checkpoint. For example, extract
-`generic/ms2.pth` from the
-[AlphaPeptDeep v3 pretrained bundle](https://github.com/MannLabs/alphapeptdeep/releases/download/pre-trained-models/pretrained_models_v3.zip).
-Set `modelPath` to the extracted file. Relative paths start in your working
-directory.
+and select the generic model. Peptide data and measured spectra stay on your
+machine. Omit the Koina-only `url` and `ssl` settings.
 
 ```yaml
 mzmlDir: ../data
@@ -62,18 +59,31 @@ prediction:
   ms2:
     backend: alphapeptdeep
     model: generic
-    modelPath: ./generic/ms2.pth
-    device: cpu
+    device: auto
     instrument: QE
     collisionEnergy: 28
 featureGenerator:
   - name: SpectralSimilarity
 ```
 
-With explicit weights, prediction runs offline without a base model cache.
-A missing, corrupt or incompatible checkpoint stops the analysis. OptiMHC
-never replaces it or sends inputs to Koina. Omit the Koina-only `url` and
-`ssl` settings.
+Without `modelPath`, the first run needs HTTPS access to GitHub to download
+the [AlphaPeptDeep v3 pretrained bundle](https://github.com/MannLabs/alphapeptdeep/releases/download/pre-trained-models/pretrained_models_v3.zip).
+OptiMHC verifies the bundle and checkpoint checksums and loads only
+`generic/ms2.pth`. It saves the validated checkpoint as
+`~/.cache/optimhc/alphapeptdeep/v3/ms2.pth`. Later runs verify and reuse
+that file offline. If the cached file fails validation, move it aside and
+rerun with network access to prepare a fresh copy.
+
+For offline use from the first run, add `modelPath: ./generic/ms2.pth` under
+`prediction.ms2` and supply a trusted generic MS2 checkpoint at that path.
+Relative paths start in your working directory. An explicit path bypasses
+the cache and download. Missing, corrupt or incompatible weights stop the
+analysis. OptiMHC never replaces supplied weights or switches to Koina.
+
+The default `device: auto` uses CUDA when PyTorch reports it available and
+CPU otherwise. Set `device: cpu` to require CPU or `device: cuda` to require
+CUDA. A requested device that cannot be selected stops the analysis.
+The log reports the device used, weight source and checkpoint SHA-256.
 
 The local model accepts `QE`, `Lumos`, `timsTOF`, `SciexTOF` and `ThermoTOF`
 (case-insensitive). Supply peptides of 2–198 residues and a positive integer

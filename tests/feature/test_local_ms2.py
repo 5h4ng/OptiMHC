@@ -1,6 +1,10 @@
 """Local MS2 inference through the configured spectral similarity workflow."""
 
+import hashlib
+import io
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -117,7 +121,7 @@ def runtime(monkeypatch, peaks):
     return model
 
 
-def test_explicit_checkpoint_runs_offline_without_a_base_cache(analysis, runtime, koina):
+def test_explicit_checkpoint_runs_offline_without_a_base_cache(analysis, runtime, koina, bundle):
     pipeline = Pipeline(analysis)
     psms = pipeline.read_input()
     result = generate_features(psms, pipeline.config)
@@ -133,11 +137,16 @@ def test_explicit_checkpoint_runs_offline_without_a_base_cache(analysis, runtime
     assert weights.call_args.kwargs == {"weights_only": True, "map_location": "cpu"}
     runtime.model.load_state_dict.assert_called_once_with(weights.return_value, strict=True)
     assert not (Path.home() / "peptdeep").exists()
+    assert not (Path.home() / ".cache/optimhc").exists()
+    bundle.assert_not_called()
     koina.assert_not_called()
 
 
 @pytest.mark.parametrize("problem", ["missing", "corrupt", "incompatible", "nonfinite", "labels"])
-def test_bad_weights_never_fall_back_or_predict(analysis, runtime, koina, problem):
+def test_bad_weights_never_fall_back_or_predict(analysis, runtime, koina, problem, bundle):
+    cache = Path.home() / ".cache/optimhc/alphapeptdeep/v3/ms2.pth"
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(b"synthetic")
     checkpoint = Path(analysis["prediction"]["ms2"]["modelPath"])
     torch = sys.modules["torch"]
     if problem == "missing":
@@ -158,6 +167,8 @@ def test_bad_weights_never_fall_back_or_predict(analysis, runtime, koina, proble
         if problem == "missing"
         else checkpoint.read_bytes() == b"synthetic"
     )
+    assert cache.read_bytes() == b"synthetic"
+    bundle.assert_not_called()
     runtime.predict.assert_not_called()
     koina.assert_not_called()
 
@@ -327,13 +338,15 @@ def test_local_modifications_survive_residue_conversion_and_pin_export(analysis,
     runtime.predict.assert_called_once()
 
 
-def test_missing_final_observation_prevents_weight_loading(analysis, runtime, koina):
+def test_missing_final_observation_prevents_weight_loading(analysis, runtime, koina, bundle):
+    del analysis["prediction"]["ms2"]["modelPath"]
     pipeline = Pipeline(analysis)
     psms = pipeline.read_input()
     psms.df.loc[2, "scan"] = 99
     with pytest.raises(ValueError, match=r"run.*99.*missing"):
         generate_features(psms, pipeline.config)
     sys.modules["torch"].load.assert_not_called()
+    bundle.assert_not_called()
     runtime.predict.assert_not_called()
     koina.assert_not_called()
 
@@ -361,3 +374,160 @@ def test_mz_must_match_intensity_labels_and_ranges(analysis, runtime, problem):
     with pytest.raises(ValueError, match="m/z"):
         generate_features(psms, pipeline.config)
     assert "predicted_seen_nonzero" not in psms.df
+
+
+@pytest.fixture
+def bundle(monkeypatch):
+    from optimhc.prediction import alphapeptdeep
+
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("generic/ms2.pth", b"synthetic")
+        archive.writestr("generic/rt.pth", b"unused")
+    for name, body in [("BUNDLE_SHA256", data.getvalue()), ("MS2_SHA256", b"synthetic")]:
+        monkeypatch.setattr(alphapeptdeep, name, hashlib.sha256(body).hexdigest())
+    data.seek(0)
+    download = Mock(return_value=data)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", download)
+    return download
+
+
+def test_first_use_prepares_default_checkpoint_for_offline_runs(
+    analysis, runtime, bundle, koina, caplog
+):
+    caplog.set_level("INFO")
+
+    def run():
+        pipeline = Pipeline(analysis)
+        psms = pipeline.read_input()
+        result = generate_features(psms, pipeline.config)
+        return psms.df[list(result.feature_groups["SpectralSimilarity"])]
+
+    del analysis["prediction"]["ms2"]["modelPath"]
+    first = run()
+    assert first.shape == (3, 8)
+    assert first.predicted_seen_nonzero.tolist() == [2, 0, 2]
+    bundle.assert_called_once()
+    assert bundle.call_args.args[0].full_url == (
+        "https://api.github.com/repos/MannLabs/alphapeptdeep/releases/assets/251096179"
+    )
+    cache = Path.home() / ".cache/optimhc/alphapeptdeep/v3"
+    assert list(cache.iterdir()) == [cache / "ms2.pth"]
+    assert (cache / "ms2.pth").read_bytes() == b"synthetic"
+    bundle.side_effect = AssertionError("offline")
+    pd.testing.assert_frame_equal(first, run())
+    digest = hashlib.sha256(b"synthetic").hexdigest()
+    assert caplog.text.count(f"pretrained_models_v3.zip/generic/ms2.pth sha256:{digest}") >= 2
+    koina.assert_not_called()
+
+
+@pytest.mark.parametrize("problem", ["interrupted", "bad bundle", "bad member", "incompatible"])
+def test_failed_preparation_never_publishes_a_checkpoint(
+    analysis, runtime, bundle, monkeypatch, problem
+):
+    from optimhc.prediction import alphapeptdeep
+
+    del analysis["prediction"]["ms2"]["modelPath"]
+    if problem == "interrupted":
+        bundle.return_value.read = Mock(side_effect=[b"partial", ConnectionResetError()])
+    elif problem == "bad bundle":
+        bundle.return_value = io.BytesIO(b"corrupt")
+    elif problem == "bad member":
+        monkeypatch.setattr(alphapeptdeep, "MS2_SHA256", "0" * 64)
+    else:
+        runtime.model.load_state_dict.side_effect = RuntimeError("incompatible")
+    pipeline = Pipeline(analysis)
+    with pytest.raises(ValueError, match="AlphaPeptDeep"):
+        generate_features(pipeline.read_input(), pipeline.config)
+    assert not list((Path.home() / ".cache/optimhc").rglob("*.pth"))
+    runtime.predict.assert_not_called()
+
+
+def test_corrupt_cache_is_never_loaded_or_silently_replaced(analysis, runtime, bundle):
+    del analysis["prediction"]["ms2"]["modelPath"]
+    cache = Path.home() / ".cache/optimhc/alphapeptdeep/v3/ms2.pth"
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(b"tampered")
+    pipeline = Pipeline(analysis)
+    with pytest.raises(ValueError, match="ms2.pth.*SHA-256"):
+        generate_features(pipeline.read_input(), pipeline.config)
+    assert cache.read_bytes() == b"tampered"
+    bundle.assert_not_called()
+    sys.modules["torch"].load.assert_not_called()
+    runtime.predict.assert_not_called()
+
+
+def test_download_rejects_insecure_redirects(analysis, runtime, monkeypatch):
+    from http.client import HTTPMessage
+
+    def redirect(handler, request):
+        headers = HTTPMessage()
+        headers["Location"] = "http://example.invalid/model.zip"
+        response = urllib.response.addinfourl(io.BytesIO(), headers, request.full_url, 302)
+        response.msg = "Found"
+        return response
+
+    del analysis["prediction"]["ms2"]["modelPath"]
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", redirect)
+    insecure = Mock(side_effect=AssertionError("followed insecure redirect"))
+    monkeypatch.setattr(urllib.request.HTTPHandler, "http_open", insecure)
+    pipeline = Pipeline(analysis)
+    with pytest.raises(ValueError, match="HTTPS"):
+        generate_features(pipeline.read_input(), pipeline.config)
+    insecure.assert_not_called()
+    runtime.predict.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("requested", "available", "actual"),
+    [
+        (None, False, "cpu"),
+        (None, True, "cuda"),
+        ("auto", True, "cuda"),
+        ("cpu", True, "cpu"),
+        ("cuda", True, "cuda"),
+    ],
+)
+def test_device_and_weight_source_are_reported(
+    analysis, runtime, requested, available, actual, caplog
+):
+    caplog.set_level("INFO")
+    options = analysis["prediction"]["ms2"]
+    if requested is None:
+        del options["device"]
+    else:
+        options["device"] = requested
+    sys.modules["torch"].cuda.is_available.return_value = available
+    runtime.set_device.side_effect = lambda device, device_ids: setattr(
+        runtime.device, "type", device
+    )
+    pipeline = Pipeline(analysis)
+    generate_features(pipeline.read_input(), pipeline.config)
+    assert runtime.device.type == actual
+    assert actual in caplog.text
+    assert f"explicit sha256:{hashlib.sha256(b'synthetic').hexdigest()}" in caplog.text
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_explicit_cuda_cannot_fall_back_to_cpu(analysis, runtime, available, bundle):
+    options = analysis["prediction"]["ms2"]
+    options["device"] = "cuda"
+    sys.modules["torch"].cuda.is_available.return_value = available
+    # Even with a positive availability check, pDeepModel can remain on CPU.
+    if not available:
+        del options["modelPath"]
+    pipeline = Pipeline(analysis)
+    with pytest.raises(ValueError, match="CUDA"):
+        generate_features(pipeline.read_input(), pipeline.config)
+    runtime.predict.assert_not_called()
+    bundle.assert_not_called()
+
+
+def test_inactive_local_prediction_skips_the_cache(analysis, runtime, bundle):
+    del analysis["prediction"]["ms2"]["modelPath"]
+    analysis["featureGenerator"] = [{"name": "Basic"}]
+    pipeline = Pipeline(analysis)
+    generate_features(pipeline.read_input(), pipeline.config)
+    bundle.assert_not_called()
+    runtime.predict.assert_not_called()
+    assert not (Path.home() / ".cache/optimhc").exists()

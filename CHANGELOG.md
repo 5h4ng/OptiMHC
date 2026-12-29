@@ -16,10 +16,13 @@
 
 ### Added
 
-- Run MS2 prediction offline on CPU with the `alphapeptdeep` extra. In
-  `prediction.ms2`, set `backend: alphapeptdeep`, `model: generic`, `modelPath`,
-  `instrument` and `collisionEnergy`. The same eight spectral similarity
-  features can have different values when the model weights change.
+- Run local MS2 prediction with the `alphapeptdeep` extra. In
+  `prediction.ms2`, set `backend: alphapeptdeep`, `model: generic`, `instrument`
+  and `collisionEnergy`. The first run downloads and verifies the default
+  weights for offline reuse. Supply `modelPath` to skip the download.
+  The default `device: auto` uses CUDA if available and CPU otherwise.
+  Set `device: cpu` or `device: cuda` to require a specific device. Changing
+  weights can change the values of all eight spectral similarity features.
 - Configure `AlphaPeptDeep_ms2_generic` under `prediction.ms2` with
   `backend: koina`, `model`, `instrument` and one `collisionEnergy`. Move
   these model settings and any `url` and `ssl` together, independently of

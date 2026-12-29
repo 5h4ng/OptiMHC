@@ -246,7 +246,10 @@ def test_model_and_directory_migrate_independently(analysis, koina, mzml_files, 
             ({"backend": "alphapeptdeep", **GENERIC, "model": "generic", key: value}, key)
             for key, value in [("url", "example.invalid"), ("ssl", True), ("device", "invalid")]
         ],
-        ({"backend": "alphapeptdeep", **GENERIC, "model": "generic"}, "modelPath"),
+        (
+            {"backend": "alphapeptdeep", **GENERIC, "model": "generic", "modelPath": None},
+            "modelPath",
+        ),
     ],
 )
 def test_active_settings_fail_closed(analysis, koina, options, reason, caplog):
