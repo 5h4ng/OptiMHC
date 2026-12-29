@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 if TYPE_CHECKING:
     from optimhc.core.config import Config
 
@@ -27,6 +29,8 @@ class MS2Settings:
     fragmentation: str | None
     url: str
     ssl: bool
+    model_path: str | None = None
+    device: str = "cpu"
 
 
 def resolve_ms2(config: Config | dict[str, Any], params: dict[str, Any]) -> MS2Settings:
@@ -88,9 +92,21 @@ def resolve_ms2(config: Config | dict[str, Any], params: dict[str, Any]) -> MS2S
             raise ValueError(f"{source}.collisionEnergy requires one finite prediction NCE.")
 
     if backend == "alphapeptdeep":
-        if options.get("device", "auto") not in ("auto", "cpu", "cuda"):
+        if instrument is None or instrument.upper() not in KOINA_INSTRUMENTS | {"THERMOTOF"}:
+            raise ValueError(f"Unsupported {source}.instrument for {backend}.")
+        if nce is None or abs(nce) > np.finfo(np.float32).max:
+            raise ValueError(f"{source}.collisionEnergy must fit in FP32.")
+        device = options.get("device", "cpu")
+        if device not in ("auto", "cpu", "cuda"):
             raise ValueError("prediction.ms2.device must be auto, cpu or cuda.")
-        raise ValueError("The alphapeptdeep backend is unavailable in this installation.")
+        path = options.get("modelPath")
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("prediction.ms2.modelPath must specify a local checkpoint.")
+        if device != "cpu":
+            raise ValueError("Local AlphaPeptDeep requires device: cpu.")
+        return MS2Settings(
+            directory, backend, model, instrument, nce, None, "", False, path, device
+        )
 
     fragmentation = options.get("fragmentationType")
     if fragmentation is not None and (

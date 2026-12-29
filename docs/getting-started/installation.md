@@ -27,9 +27,18 @@ uv sync --locked
 !!! note "PyPI"
     PyPI distribution is not yet available. For now, install from source as shown above.
 
+## Optional local MS2 prediction
+
+For local AlphaPeptDeep prediction, install the extra from the project root
+with `pip install -e ".[alphapeptdeep]"` or `uv sync --locked --extra alphapeptdeep`.
+With uv, include `--extra alphapeptdeep` on subsequent `uv run` commands.
+See [local MS2 prediction](../tutorial/features/spectral-similarity.md#local-ms2-prediction)
+for the checkpoint and configuration. Basic, Koina and DeepLC work with the
+base installation.
+
 ## NetMHCpan / NetMHCIIpan Setup
 
-Most OptiMHC dependencies are installed automatically via pip. The only exceptions are **NetMHCpan** and **NetMHCIIpan**, which are standalone executables that must be downloaded and installed manually.
+**NetMHCpan** and **NetMHCIIpan** are standalone executables that must be downloaded and installed manually.
 
 ### 1. Download
 

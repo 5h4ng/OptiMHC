@@ -12,6 +12,7 @@ from optimhc.feature.base_feature_generator import BaseFeatureGenerator
 from optimhc.feature.factory import feature_generator_factory
 from optimhc.feature.numba_utils import align_peaks, compute_similarity_features
 from optimhc.parser.ms2 import read_ms2_observations
+from optimhc.peptidoform import to_proforma
 from optimhc.prediction.koina import KoinaMS2Predictor, raw_predictions
 from optimhc.prediction.koina_inputs import render_candidates, validate_candidates
 from optimhc.prediction.ms2 import MS2Prediction, MS2Predictor, predict_candidates
@@ -25,7 +26,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
 
     This class works through the following steps:
     1. Extract experimental spectral data from mzML files
-    2. Use Koina for theoretical spectra prediction
+    2. Predict fragment intensities locally or through Koina
     3. Align experimental and predicted spectra
     4. Calculate similarity metrics as features
 
@@ -82,6 +83,8 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         ssl: bool = True,
         top_n: int = 36,
         tolerance_ppm: float = 20,
+        *,
+        _predictor: MS2Predictor | None = None,
     ):
         validate_comparison(tolerance_ppm, top_n)
         self.spectrum_ids = spectrum_ids
@@ -101,7 +104,9 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         self.tolerance_ppm = tolerance_ppm
         self.results = None
         self._prediction: MS2Prediction | None = None
-        self._predictor: MS2Predictor = KoinaMS2Predictor(model_type, url, ssl)
+        self._predictor = (
+            KoinaMS2Predictor(model_type, url, ssl) if _predictor is None else _predictor
+        )
 
         logger.info(f"Initializing SpectralSimilarityFeatureGenerator with {len(peptides)} PSMs")
         logger.info(f"Using model: {self.model_type}")
@@ -138,7 +143,8 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         ):
             if values is not None:
                 self._precursors[field] = values
-        validate_candidates(self._precursors, model_type)
+        if _predictor is None:
+            validate_candidates(self._precursors, model_type)
         logger.info(f"Received {len(self.df)} PSMs for spectral similarity feature generation")
 
     @property
@@ -202,7 +208,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
 
     def get_raw_predictions(self) -> pd.DataFrame:
         """
-        Get the raw prediction results DataFrame from Koina.
+        Get the retained ions in the legacy Koina column format.
 
         Returns
         -------
@@ -666,7 +672,22 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         This method returns the complete DataFrame including all intermediate
         results and raw data used in feature generation.
         """
-        return self.results
+        if (
+            self.results is None
+            or "model_peptide" in self._precursors
+            or not self._precursors["mods"].any()
+        ):
+            return self.results
+        # Local inference uses structured fields. Render modifications only for diagnostics.
+        diagnostics = self.results.copy()
+        for column in ("peptide", "processed_peptide"):
+            diagnostics[column] = [
+                to_proforma(sequence, mods, sites)
+                for sequence, mods, sites in zip(
+                    diagnostics[column], self._precursors["mods"], self._precursors["mod_sites"]
+                )
+            ]
+        return diagnostics
 
     @classmethod
     def from_config(cls, psms, config, params):
@@ -674,9 +695,21 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         mz_file_paths = [os.path.join(settings.directory, f"{run}.mzML") for run in psms.df["run"]]
         mod_dict = config.get("modificationMap")
         n = len(psms)
+        predictor = None
+        if settings.backend == "alphapeptdeep":
+            from optimhc.prediction.alphapeptdeep import (
+                AlphaPeptDeepMS2Predictor,
+                validate_local_candidates,
+            )
+
+            assert settings.model_path is not None
+            predictor = AlphaPeptDeepMS2Predictor(settings.model_path)
         generator = cls(
+            _predictor=predictor,
             spectrum_ids=psms.df["psm_id"].tolist(),
-            peptides=render_candidates(psms.df),
+            peptides=render_candidates(psms.df)
+            if predictor is None
+            else psms.df["sequence"].tolist(),
             charges=psms.df["charge"].tolist(),
             scan_ids=psms.df["scan"].tolist(),
             mz_file_paths=mz_file_paths,
@@ -693,10 +726,13 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         )
 
         # Legacy substitutions can change the rendered peptidoform used for sharing.
-        generator._precursors["model_peptide"] = generator.df["processed_peptide"]
+        if predictor is None:
+            generator._precursors["model_peptide"] = generator.df["processed_peptide"]
         generator._precursors["sequence"] = psms.df["sequence"].str.replace("U", "C").to_numpy()
         generator._precursors["mods"] = psms.df["mods"].to_numpy()
         generator._precursors["mod_sites"] = psms.df["mod_sites"].to_numpy()
+        if predictor is not None:
+            validate_local_candidates(generator._precursors)
         return generator
 
     def apply(self, psms):

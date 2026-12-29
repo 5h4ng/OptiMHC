@@ -20,16 +20,8 @@ class MS2Prediction:
     def validate(self, requests: pd.DataFrame) -> None:
         """Require complete request coverage and a partition of the fragment table."""
         rows = self.precursor_df
+        validate_request_ids(rows, requests)
         ids = rows["precursor_idx"]
-        if ids.duplicated().any():
-            raise ValueError(
-                f"Duplicate MS2 prediction for request {ids[ids.duplicated()].iloc[0]}"
-            )
-        missing = set(requests["precursor_idx"]).difference(ids)
-        if missing:
-            raise ValueError(f"Missing MS2 prediction for request {min(missing)}")
-        if len(rows) != len(requests):
-            raise ValueError("Unexpected MS2 prediction request ID")
         starts = rows["flat_frag_start_idx"].to_numpy()
         stops = rows["flat_frag_stop_idx"].to_numpy()
         if starts.dtype.kind not in "iu" or stops.dtype.kind not in "iu":
@@ -44,6 +36,20 @@ class MS2Prediction:
         values = self.fragment_df[["mz", "intensity"]].to_numpy()
         if values.dtype.kind not in "iuf" or not np.isfinite(values).all() or (values <= 0).any():
             raise ValueError("Malformed MS2 fragments require positive finite m/z and intensity")
+
+
+def validate_request_ids(rows: pd.DataFrame, requests: pd.DataFrame) -> None:
+    """Require exactly one response for every submitted precursor index."""
+    if "precursor_idx" not in rows or rows["precursor_idx"].dtype.kind not in "iu":
+        raise ValueError("Malformed or missing MS2 request indices")
+    ids = rows["precursor_idx"]
+    if ids.duplicated().any():
+        raise ValueError(f"Duplicate MS2 prediction for request {ids[ids.duplicated()].iloc[0]}")
+    missing = set(requests["precursor_idx"]).difference(ids)
+    if missing:
+        raise ValueError(f"Missing MS2 prediction for request {min(missing)}")
+    if len(rows) != len(requests):
+        raise ValueError("Unexpected MS2 prediction request ID")
 
 
 class MS2Predictor(Protocol):

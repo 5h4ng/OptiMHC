@@ -1,8 +1,9 @@
 # Spectral Similarity
 
 `SpectralSimilarity` compares each observed MS/MS spectrum with the spectrum
-predicted for its candidate peptide. OptiMHC uses [Koina](https://koina.proteomicsdb.org/)
-for prediction and adds eight features to the rescoring model.
+predicted for its candidate peptide. Choose [Koina](https://koina.proteomicsdb.org/)
+or local AlphaPeptDeep to generate the same eight LC–MS/MS features. Different
+models or weights can change their values.
 
 ## Configuration
 
@@ -31,7 +32,7 @@ featureGenerator:
 !!! warning "Remote prediction"
     OptiMHC sends peptide sequences, modifications, precursor charges and
     prediction settings to the configured server. If these inputs must stay
-    local, use a [self-hosted Koina server](https://github.com/wilhelm-lab/koina).
+    local, use [local prediction](#local-ms2-prediction) or a [self-hosted Koina server](https://github.com/wilhelm-lab/koina).
 
 Koina defaults to `koina.wilhelmlab.org:443` with TLS. For a self-hosted
 server running without TLS, set `url: 127.0.0.1:8500` and `ssl: false`
@@ -45,6 +46,39 @@ OptiMHC checks every candidate for a positive integer charge, at least two
 supported residues and compatible UniMod tags at their specified sites.
 It checks the server's tensor declarations before sending any candidate.
 A failed selection or prediction stops the analysis.
+
+## Local MS2 prediction
+
+[Install the optional extra](../../getting-started/installation.md#optional-local-ms2-prediction)
+and supply a trusted generic MS2 checkpoint. For example, extract
+`generic/ms2.pth` from the
+[AlphaPeptDeep v3 pretrained bundle](https://github.com/MannLabs/alphapeptdeep/releases/download/pre-trained-models/pretrained_models_v3.zip).
+Set `modelPath` to the extracted file. Relative paths start in your working
+directory.
+
+```yaml
+mzmlDir: ../data
+prediction:
+  ms2:
+    backend: alphapeptdeep
+    model: generic
+    modelPath: ./generic/ms2.pth
+    device: cpu
+    instrument: QE
+    collisionEnergy: 28
+featureGenerator:
+  - name: SpectralSimilarity
+```
+
+With explicit weights, prediction runs offline without a base model cache.
+A missing, corrupt or incompatible checkpoint stops the analysis. OptiMHC
+never replaces it or sends inputs to Koina. Omit the Koina-only `url` and
+`ssl` settings.
+
+The local model accepts `QE`, `Lumos`, `timsTOF`, `SciexTOF` and `ThermoTOF`
+(case-insensitive). Supply peptides of 2–198 residues and a positive integer
+charge. OptiMHC checks modification names and sites before loading the weights.
+It passes sequences, modifications and positions separately to AlphaPeptDeep.
 
 ## Migrating existing analyses
 
@@ -121,7 +155,7 @@ OptiMHC checks that all required mzML files exist, then reads each run once.
 Candidates assigned to the same scan in one run share the measured spectrum.
 The same scan number in another run identifies a separate spectrum.
 
-Before connecting to Koina, OptiMHC requires one MS2 record per requested
+Before connecting to Koina or loading local weights, OptiMHC requires one MS2 record per requested
 scan, one precursor with one selected ion, and nonempty, finite m/z and
 intensity arrays of equal length. If the measured charge is absent, OptiMHC
 warns and uses each candidate's charge. A malformed charge or a disagreement
@@ -130,8 +164,12 @@ peaks yields zero matched peaks.
 
 ### Step 2: Theoretical Spectrum Prediction
 
-The selected model predicts fragment ion m/z values and intensities for
-each candidate peptide and precursor charge. For details on Koina, see
+For local prediction, AlphaPeptDeep predicts linear intensities normalized
+to the highest intensity per precursor. AlphaBase calculates the matching
+fragment m/z values for b and y ions, including modification losses and
+fragment charges 1 and 2. A zero m/z masks an unavailable ion.
+
+For remote prediction, Koina returns fragment m/z values and intensities. For details on Koina, see
 [Lautenbacher *et al.* (2025)](https://doi.org/10.1038/s41467-025-64870-5).
 
 Koina returns one unlabelled tensor row per request. OptiMHC checks the
@@ -140,7 +178,7 @@ each batch. A server that silently reorders rows within a response cannot
 be detected.
 
 OptiMHC treats Koina intensities as linear relative intensities and preserves
-the model's normalization. After removing padding and masked ions it retains
+the model's normalization. For both backends, after removing padding and masked ions, OptiMHC retains
 only intensities strictly greater than 0.0001, without rescaling. Distinct
 ions with the same m/z remain separate. A missing or empty prediction stops
 the analysis. A valid prediction with no matching observed peaks gives zero
