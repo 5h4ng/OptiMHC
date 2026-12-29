@@ -21,22 +21,21 @@ def koina_client(monkeypatch):
 
 
 @pytest.fixture
-def koina_spectra(monkeypatch, koina_client):
+def koina_spectra(mzml_files, koina_client):
     predict = koina_client.predict
     predict.return_value = {
         "mz": np.array([[100.0, 200.0], [300.0, 400.0]]),
         "intensities": np.array([[1.0, 0.5], [0.5, 1.0]]),
         "annotation": np.array([["b1", "b2"], ["b1", "b2"]]),
     }
-    observed = pd.DataFrame(
+    mzml_files(
         {
-            "scan": [10, 20],
-            "charge": [2, 3],
-            "mz": [[100.0, 200.0], [300.0, 500.0]],
-            "intensity": [[20.0, 10.0], [10.0, 20.0]],
+            "run.mzML": [
+                (10, 2, [100.0, 200.0], [20.0, 10.0]),
+                (20, 3, [300.0, 500.0], [10.0, 20.0]),
+            ]
         }
     )
-    monkeypatch.setattr(spectral_similarity, "extract_mzml_data", Mock(return_value=observed))
     generator = spectral_similarity.SpectralSimilarityFeatureGenerator(
         spectrum_ids=[0, 1],
         peptides=["PEPTIDE", "PEPTIDE"],
@@ -71,7 +70,7 @@ def test_koina_rejects_a_missing_prediction(koina_spectra):
         generator.generate_features()
 
 
-def test_repeated_precursor_matches_individual_energy_controls(monkeypatch, koina_client):
+def test_repeated_precursor_matches_individual_energy_controls(mzml_files, koina_client):
     def predict(inputs, *, df_output, **kwargs):
         assert not df_output
         return {
@@ -84,15 +83,7 @@ def test_repeated_precursor_matches_individual_energy_controls(monkeypatch, koin
 
     koina_client.predict.side_effect = predict
     koina_client.model_inputs["instrument_types"] = None
-    observed = pd.DataFrame(
-        {
-            "scan": [10, 20, 30],
-            "charge": [2] * 3,
-            "mz": [[100.0, 200.0]] * 3,
-            "intensity": [[100.0, 30.0]] * 3,
-        }
-    )
-    monkeypatch.setattr(spectral_similarity, "extract_mzml_data", Mock(return_value=observed))
+    mzml_files({"run.mzML": [(scan, 2, [100.0, 200.0], [100.0, 30.0]) for scan in (10, 20, 30)]})
 
     def run(ids, scans, energies):
         return spectral_similarity.SpectralSimilarityFeatureGenerator(
@@ -266,7 +257,7 @@ def test_legacy_projection_changes_only_residues_before_sharing(koina_spectra, c
     assert len(generator.raw_predictions) == 2
 
 
-def test_only_identical_effective_conditions_share_requests(monkeypatch, koina_client, caplog):
+def test_only_identical_effective_conditions_share_requests(mzml_files, koina_client, caplog):
     client = koina_client
     client.model_inputs = dict.fromkeys(
         [
@@ -283,15 +274,14 @@ def test_only_identical_effective_conditions_share_requests(monkeypatch, koina_c
     }
     first, second = "M[UNIMOD:35]MPEPTIDE", "MM[UNIMOD:35]PEPTIDE"
     charges = [2, 2, 2, 2, 3, 2, 2]
-    observed = pd.DataFrame(
+    mzml_files(
         {
-            "scan": range(7),
-            "charge": charges,
-            "mz": [[100.0, 200.0]] * 7,
-            "intensity": [[100.0, 30.0]] * 7,
+            "run.mzML": [
+                (scan, charge, [100.0, 200.0], [100.0, 30.0])
+                for scan, charge in enumerate(charges)
+            ]
         }
     )
-    monkeypatch.setattr(spectral_similarity, "extract_mzml_data", Mock(return_value=observed))
     generator = spectral_similarity.SpectralSimilarityFeatureGenerator(
         spectrum_ids=list(range(7)),
         peptides=[first] * 5 + [second, first],
@@ -317,7 +307,7 @@ def test_only_identical_effective_conditions_share_requests(monkeypatch, koina_c
     assert not caplog.messages
 
 
-def test_shared_predictions_preserve_psm_identity_and_pin(koina_spectra, monkeypatch, tmp_path):
+def test_shared_predictions_preserve_psm_identity_and_pin(koina_spectra, mzml_files, tmp_path):
     from optimhc.core.feature_generation import generate_features
     from optimhc.psm_container import PsmContainer
     from optimhc.rescore.mokapot import to_mokapot_dataframe
@@ -325,19 +315,12 @@ def test_shared_predictions_preserve_psm_identity_and_pin(koina_spectra, monkeyp
     _, predict = koina_spectra
     predict.return_value = {k: v[:1] for k, v in predict.return_value.items()}
 
-    def observed(path, scans):
-        return pd.DataFrame(
-            {
-                "scan": [42],
-                "charge": [2],
-                "mz": [[100.0, 200.0]],
-                "intensity": [[100.0, 50.0]] if path.endswith("a.mzML") else [[50.0, 0.0]],
-            }
-        )
-
-    monkeypatch.setattr(spectral_similarity, "extract_mzml_data", observed)
-    for name in ["a.mzML", "b.mzML"]:
-        (tmp_path / name).touch()
+    mzml_files(
+        {
+            "a.mzML": [(42, 2, [100.0, 200.0], [100.0, 50.0])],
+            "b.mzML": [(42, 2, [100.0, 200.0], [50.0, 0.0])],
+        }
+    )
     psms = PsmContainer(
         pd.DataFrame(
             {

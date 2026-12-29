@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 from typing import Dict, List, Optional, Tuple
 
@@ -6,10 +7,11 @@ import numpy as np
 import pandas as pd
 
 from optimhc import utils
+from optimhc.core.ms2_config import resolve_mzml_dir
 from optimhc.feature.base_feature_generator import BaseFeatureGenerator
 from optimhc.feature.factory import feature_generator_factory
 from optimhc.feature.numba_utils import align_peaks, compute_similarity_features
-from optimhc.parser import extract_mzml_data
+from optimhc.parser.ms2 import read_ms2_observations
 from optimhc.peptidoform import to_proforma
 from optimhc.prediction.koina import KoinaMS2Predictor, raw_predictions
 from optimhc.prediction.ms2 import MS2Prediction, MS2Predictor, predict_candidates
@@ -187,48 +189,6 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             logger.warning("Replacing residue U with C for MS2 prediction only.")
             pieces[::2] = [part.replace("U", "C") for part in pieces[::2]]
         return "".join(pieces)
-
-    def _extract_experimental_spectra(self) -> pd.DataFrame:
-        """
-        Extract experimental spectral data from mzML files.
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame containing experimental spectral data.
-
-        Notes
-        -----
-        The method groups scan IDs by file path for efficiency and extracts
-        spectral data from each mzML file. The resulting DataFrame contains
-        m/z values, intensities, and associated metadata for each spectrum.
-        """
-        logger.info("Extracting experimental spectral data...")
-
-        # Group scan IDs by file path for efficiency
-        file_to_scans = {}
-        for i, row in self.df.iterrows():
-            scan_id = row["scan"]
-            file_path = row["mz_file_path"]
-            if file_path not in file_to_scans:
-                file_to_scans[file_path] = []
-            file_to_scans[file_path].append(scan_id)
-
-        exp_spectra_dfs = []
-        for file_path, scan_ids in file_to_scans.items():
-            logger.info(f"Extracting {len(scan_ids)} scans from {file_path}")
-            spectra_df = extract_mzml_data(file_path, scan_ids)
-            spectra_df["mz_file_path"] = file_path
-            exp_spectra_dfs.append(spectra_df)
-
-        # Merge spectral data from all files
-        if exp_spectra_dfs:
-            exp_spectra_df = pd.concat(exp_spectra_dfs, ignore_index=True)
-            logger.info(f"Successfully extracted {len(exp_spectra_df)} experimental spectra")
-            return exp_spectra_df
-        else:
-            logger.warning("No experimental spectral data found")
-            return pd.DataFrame()
 
     @property
     def raw_predictions(self) -> pd.DataFrame:
@@ -506,23 +466,14 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             DataFrame containing generated features.
         """
         psm_df = self.df.copy()
-        exp_spectra_df = self._extract_experimental_spectra()
-
-        if exp_spectra_df.empty:
-            raise ValueError("SpectralSimilarity could not extract experimental spectra.")
-
-        psm_df = pd.merge(
-            psm_df,
-            exp_spectra_df,
-            on=["scan", "mz_file_path", "charge"],
-            how="left",
-            validate="m:1",
-        ).dropna(subset=["mz"])
-        if len(psm_df) != len(self.df):
-            raise ValueError(
-                f"SpectralSimilarity expected {len(self.df)} PSM rows after matching "
-                f"experimental spectra, but found {len(psm_df)}."
-            )
+        observations = read_ms2_observations(
+            zip(psm_df["mz_file_path"], psm_df["scan"], psm_df["charge"])
+        )
+        if not observations:
+            raise ValueError("SpectralSimilarity requires observed MS/MS spectra.")
+        peaks = [observations[key] for key in zip(psm_df["mz_file_path"], psm_df["scan"])]
+        psm_df["mz"] = [spectrum.mz for spectrum in peaks]
+        psm_df["intensity"] = [spectrum.intensity for spectrum in peaks]
 
         prediction, mapping = predict_candidates(self._predictor, self._precursors)
         request_ids = mapping.reindex(psm_df["spectrum_id"]).to_numpy()
@@ -715,27 +666,10 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         """
         return self.results
 
-    @staticmethod
-    def _resolve_mzml_paths(psms, params):
-        """Return ``<mzmlDir>/<run>.mzML`` for each PSM.
-
-        ``params`` must contain ``mzmlDir`` and each PSM must contain ``run``.
-        """
-        import os
-
-        mzml_dir = params.get("mzmlDir", None)
-        if mzml_dir is None:
-            raise ValueError("mzmlDir is required for SpectralSimilarity feature generator.")
-        mz_file_paths = [os.path.join(mzml_dir, f"{run}.mzML") for run in psms.df["run"]]
-        for mz_file_path in set(mz_file_paths):
-            if not os.path.exists(mz_file_path):
-                logger.error(f"mzML file not found: {mz_file_path}")
-
-        return mz_file_paths
-
     @classmethod
     def from_config(cls, psms, config, params):
-        mz_file_paths = cls._resolve_mzml_paths(psms, params)
+        mzml_dir = resolve_mzml_dir(config, params)
+        mz_file_paths = [os.path.join(mzml_dir, f"{run}.mzML") for run in psms.df["run"]]
         mod_dict = config.get("modificationMap", None)
         if mod_dict == {}:
             mod_dict = None

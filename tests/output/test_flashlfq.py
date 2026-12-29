@@ -115,6 +115,7 @@ def test_pipeline_rejects_missing_retention_time_before_feature_generation(tmp_p
             "inputFile": [str(input_path)],
             "outputDir": str(tmp_path / "output"),
             "saveModels": False,
+            "mzmlDir": str(tmp_path),
         }
     )
     monkeypatch.setattr(

@@ -16,6 +16,7 @@ inputType: pepxml
 inputFile:
   - /data/run_01.pep.xml
   - /data/run_02.pep.xml
+mzmlDir: /data/mzml
 outputDir: ./results
 numProcesses: 36
 
@@ -28,7 +29,6 @@ featureGenerator:
   - name: Basic
   - name: SpectralSimilarity
     params:
-      mzmlDir: /data/mzml
       model: AlphaPeptDeep_ms2_generic
       collisionEnergy: 28
       instrument: QE
@@ -66,6 +66,7 @@ inputType: pepxml
 inputFile:
   - /data/run_01.pep.xml
   - /data/run_02.pep.xml
+mzmlDir: /data/mzml
 outputDir: ./results
 numProcesses: 36
 
@@ -78,7 +79,6 @@ featureGenerator:
   - name: Basic
   - name: SpectralSimilarity
     params:
-      mzmlDir: /data/mzml
       model: AlphaPeptDeep_ms2_generic
       collisionEnergy: 28
       instrument: QE

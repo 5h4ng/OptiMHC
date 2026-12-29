@@ -23,6 +23,7 @@ optimhc pipeline --config config.yaml
 | `experimentName` | String | `optimhc_experiment` | Output subdirectory name. |
 | `inputType` | String | `pepxml` | Input format: `pepxml` or `pin`. |
 | `inputFile` | String or list | Required | One or more PSM input files. |
+| `mzmlDir` | String | Required for `SpectralSimilarity` | Directory containing one mzML file per acquisition run. |
 | `decoyPrefix` | String | `DECOY_` | Protein prefix used to identify decoys in pepXML. |
 | `outputDir` | String | `./results` | Base output directory. |
 | `visualization` | Boolean | `true` | Generate result plots. |
@@ -63,8 +64,15 @@ outputDir: ./results
 
 This example writes results to `./results/hla_i_full_model/`.
 
-For `SpectralSimilarity`, each PSM run must have a matching mzML file at
-`<mzmlDir>/<run>.mzML`.
+For `SpectralSimilarity`, add `mzmlDir` alongside `inputFile`. Each acquisition
+run needs a file at `<mzmlDir>/<run>.mzML`. Relative paths start in the working
+directory where you run OptiMHC. Use distinct run names across acquisitions.
+
+During 0.x, you can keep `mzmlDir` under `SpectralSimilarity.params` or move
+it to the top level without changing any Koina settings. Define it in only
+one place, even when both paths would be identical. Without
+`SpectralSimilarity`, OptiMHC ignores `mzmlDir`. DeepLC and FlashLFQ still
+require retention times in the search inputs.
 
 ## Alleles
 
@@ -86,6 +94,7 @@ predictors validate alleles against their own supported lists.
 Each generator is configured with a `name` and optional `params`:
 
 ```yaml
+mzmlDir: /path/to/mzml
 featureGenerator:
   - name: Basic
   - name: DeepLC
@@ -95,7 +104,6 @@ featureGenerator:
       calibrationSize: 0.1
   - name: SpectralSimilarity
     params:
-      mzmlDir: /path/to/mzml
       model: AlphaPeptDeep_ms2_generic
       collisionEnergy: 28
       instrument: QE

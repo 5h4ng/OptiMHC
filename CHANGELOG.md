@@ -16,11 +16,18 @@
 
 ### Added
 
+- Set `mzmlDir` alongside `inputFile` for spectral similarity in pipeline and
+  experiment mode. The nested `SpectralSimilarity.params.mzmlDir` remains
+  supported during 0.x. Use one location and keep existing model settings.
 - Preview and prepare patch, minor and major releases with `scripts/bump_version.py`.
 - Added a short guide to reporting bugs, improving the manual and submitting code.
 
 ### Changed
 
+- Spectral similarity validates all requested MS/MS spectra before prediction.
+  Missing, duplicate or malformed observations and conflicting precursor
+  charges stop the analysis. If measured charge is absent, OptiMHC warns
+  and uses each candidate's charge.
 - Ties at the `numTopPeaks` cutoff now favor lower predicted m/z. This can
   change peak counts and similarity scores even for a single observation.
 - Spectral similarity accepts predictions without fragment annotations.

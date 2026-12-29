@@ -4,6 +4,8 @@ from copy import deepcopy
 
 import yaml
 
+from optimhc.core.ms2_config import validate_ms2_config
+
 logger = logging.getLogger(__name__)
 
 # Default configuration with all possible parameters
@@ -257,6 +259,8 @@ class Config:
             if fg["name"] not in valid_generators:
                 logger.error(f"Invalid feature generator: {fg['name']}")
                 raise ValueError(f"Invalid feature generator: {fg['name']}")
+
+        validate_ms2_config(self)
 
         if self._config.get("experiments", None) is not None:  # experiment mode
             if not isinstance(self._config["experiments"], list):

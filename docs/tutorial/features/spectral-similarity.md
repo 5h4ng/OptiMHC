@@ -9,14 +9,15 @@ for prediction and adds eight features to the rescoring model.
 Put one mzML file per acquisition run in `mzmlDir`. The file name must match
 the run name. For example, a run named `sample_01` needs `sample_01.mzML`.
 
-Add this entry to your pipeline configuration. Set `instrument` and
-`collisionEnergy` to match your acquisition settings.
+Set `mzmlDir` alongside `inputFile` in pipeline or experiment mode.
+Set `collisionEnergy` to the prediction NCE for your model and instrument.
+OptiMHC does not use acquisition energy in eV from mzML as prediction NCE.
 
 ```yaml
+mzmlDir: ../data
 featureGenerator:
   - name: SpectralSimilarity
     params:
-      mzmlDir: ../data               # Directory containing mzML files
       model: AlphaPeptDeep_ms2_generic # Koina prediction model
       collisionEnergy: 28            # Collision energy for prediction
       instrument: QE                 # Instrument type for prediction
@@ -34,6 +35,11 @@ The public endpoint uses SSL by default. For a local server running without
 TLS, set `url: 127.0.0.1:8500` and `ssl: false`.
 
 ## Migrating existing analyses
+
+During 0.x, you can move `SpectralSimilarity.params.mzmlDir` to the top
+level without changing any model settings. Remove the nested key when
+you move it. OptiMHC rejects duplicate declarations even when the paths
+match. Python callers can still pass `mz_file_paths` directly.
 
 Recompute spectral similarity features if a precursor occurred more than
 once. Earlier versions could count the same predicted peaks multiple times.
@@ -86,7 +92,16 @@ generators and in the exported PIN.
 
 ### Step 1: Spectrum Extraction
 
-OptiMHC uses the scan number to find the observed MS/MS spectrum in the run's mzML file.
+OptiMHC checks that all required mzML files exist, then reads each run once.
+Candidates assigned to the same scan in one run share the measured spectrum.
+The same scan number in another run identifies a separate spectrum.
+
+Before connecting to Koina, OptiMHC requires one MS2 record per requested
+scan, one precursor with one selected ion, and nonempty, finite m/z and
+intensity arrays of equal length. If the measured charge is absent, OptiMHC
+warns and uses each candidate's charge. A malformed charge or a disagreement
+with any candidate stops the analysis. A valid spectrum with no matching
+peaks yields zero matched peaks.
 
 ### Step 2: Theoretical Spectrum Prediction
 

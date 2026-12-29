@@ -132,3 +132,29 @@ def test_two_run_mzml_lookup_joins_by_run_and_scan_without_spec_idx():
     assert len(joined) == 2
     assert joined["mz"].map(len).gt(0).all()
     assert joined["intensity"].map(len).gt(0).all()
+
+
+@pytest.mark.raw_data
+@pytest.mark.skipif(
+    os.environ.get("OPTIMHC_RUN_RAW_DATA") != "1",
+    reason="set OPTIMHC_RUN_RAW_DATA=1 to parse the large mzML fixtures",
+)
+def test_ms2_observations_are_shared_across_pin_and_pepxml_by_run_and_scan():
+    from optimhc.parser.ms2 import read_ms2_observations
+
+    candidates = []
+    for run_number in (1, 2):
+        stem = f"LP20210421_HT_DCfeeding_Exp1_HLAII_0hr_fxn0{run_number}"
+        pin = read_pin(REAL_DATA / f"{stem}.pin").df.iloc[0]
+        xml = read_pepxml(REAL_DATA / f"{stem}.pepXML", decoy_prefix="rev_").df.iloc[0]
+        for candidate in (pin, xml):
+            path = str(REAL_DATA / f"{candidate['run']}.mzML")
+            candidates.append((path, int(candidate["scan"]), int(candidate["charge"])))
+
+    observations = read_ms2_observations(candidates)
+
+    assert len(observations) == 2
+    # The mzML headers report 29 and 22 peaks in these two scans.
+    for (path, scan, _), expected in zip(candidates, [29, 29, 22, 22], strict=True):
+        peaks = observations[path, scan]
+        assert len(peaks.mz) == len(peaks.intensity) == expected

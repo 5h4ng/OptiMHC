@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from optimhc.core.ms2_config import validate_ms2_config
 from optimhc.feature.factory import feature_generator_factory
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,7 @@ def generate_features(psms, config):
     if not feature_generators:
         return FeatureGenerationResult(feature_groups, raw_predictions)
 
+    validate_ms2_config(config)
     keep_intermediate = config.get("keepIntermediate", True)
 
     for generator_config in feature_generators:

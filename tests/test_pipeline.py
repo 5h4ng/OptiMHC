@@ -13,6 +13,9 @@ def test_pipeline_cli_writes_basic_features_and_rescored_results(tmp_path, resco
 experimentName: smoke
 inputType: pin
 inputFile: [input.pin]
+mzmlDir: missing-directory
+prediction:
+  ms2: {backend: unused}
 outputDir: results
 featureGenerator:
   - name: Basic
