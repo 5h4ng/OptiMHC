@@ -23,6 +23,8 @@ optimhc pipeline --config config.yaml
 | `experimentName` | String | `optimhc_experiment` | Output subdirectory name. |
 | `inputType` | String | `pepxml` | Input format: `pepxml` or `pin`. |
 | `inputFile` | String or list | Required | One or more PSM input files. |
+| `mzmlDir` | String | Required for `SpectralSimilarity` | Directory containing one mzML file per acquisition run. |
+| `prediction.ms2` | Mapping | Legacy Koina settings | Select the MS2 backend and model for `SpectralSimilarity`. |
 | `decoyPrefix` | String | `DECOY_` | Protein prefix used to identify decoys in pepXML. |
 | `outputDir` | String | `./results` | Base output directory. |
 | `visualization` | Boolean | `true` | Generate result plots. |
@@ -30,7 +32,7 @@ optimhc pipeline --config config.yaml
 | `numProcesses` | Integer | `4` | Worker processes used by supported steps. |
 | `showProgress` | Boolean | `true` | Display progress information. |
 | `logLevel` | String | `INFO` | Logging level. |
-| `keepIntermediate` | Boolean | `true` | Write supported intermediate prediction tables. |
+| `keepIntermediate` | Boolean | `true` | Save available [binding predictions](../tutorial/features/binding-affinity.md#binding-affinity-intermediate-results) to `BA.parquet`. |
 | `toFlashLFQ` | Boolean | `true` | Write peptides passing `rescore.testFDR` in FlashLFQ format. |
 | `retentionTimeColumn` | String | Auto-detected | PIN column containing retention time. |
 | `allele` | List | `[]` | HLA alleles used for binding predictions and motif scores. |
@@ -63,8 +65,15 @@ outputDir: ./results
 
 This example writes results to `./results/hla_i_full_model/`.
 
-For `SpectralSimilarity`, each PSM run must have a matching mzML file at
-`<mzmlDir>/<run>.mzML`.
+For `SpectralSimilarity`, add `mzmlDir` alongside `inputFile`. Each acquisition
+run needs a file at `<mzmlDir>/<run>.mzML`. Relative paths start in the working
+directory where you run OptiMHC. Use distinct run names across acquisitions.
+
+During 0.x, you can keep `mzmlDir` under `SpectralSimilarity.params` or move
+it to the top level without changing any Koina settings. Define it in only
+one place, even when both paths would be identical. Without
+`SpectralSimilarity`, OptiMHC ignores `mzmlDir` and `prediction.ms2`. DeepLC and FlashLFQ still
+require retention times in the search inputs.
 
 ## Alleles
 
@@ -86,6 +95,13 @@ predictors validate alleles against their own supported lists.
 Each generator is configured with a `name` and optional `params`:
 
 ```yaml
+mzmlDir: /path/to/mzml
+prediction:
+  ms2:
+    backend: koina
+    model: AlphaPeptDeep_ms2_generic
+    collisionEnergy: 28
+    instrument: QE
 featureGenerator:
   - name: Basic
   - name: DeepLC
@@ -95,18 +111,21 @@ featureGenerator:
       calibrationSize: 0.1
   - name: SpectralSimilarity
     params:
-      mzmlDir: /path/to/mzml
-      model: AlphaPeptDeep_ms2_generic
-      collisionEnergy: 28
-      instrument: QE
       tolerance: 20
       numTopPeaks: 36
-      url: koina.wilhelmlab.org:443
 ```
 
-The public Koina server uses SSL by default, so `ssl: true` may be omitted.
-Using `SpectralSimilarity` sends peptide prediction inputs to the configured
-server. Set `url` to a self-hosted Koina endpoint if the data must remain local.
+Select `SpectralSimilarity` once. The notation `prediction.ms2` means an
+`ms2` mapping nested under the top-level `prediction` key, as shown above.
+OptiMHC rejects a literal `prediction.ms2` key, a prediction block inside
+the generator entry and duplicate active MS2 keys. Specify the backend,
+model, instrument and one numeric prediction NCE (`collisionEnergy`).
+To keep peptide data on your machine, follow the [local AlphaPeptDeep example](../tutorial/features/spectral-similarity.md#local-ms2-prediction).
+With `backend: koina`, the server receives the modified peptide sequences, charges, instrument and NCE
+at `koina.wilhelmlab.org:443` over TLS by default. Set `url` and `ssl` in
+the same block to use a self-hosted endpoint. See the
+[migration guide](../tutorial/features/spectral-similarity.md#migrating-existing-analyses)
+before moving legacy model settings.
 
 `NetMHCpan` and `NetMHCIIpan` use executables on `PATH`. If necessary, set
 `params.executablePath` to the installed executable.

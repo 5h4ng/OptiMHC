@@ -43,7 +43,6 @@ class Pipeline:
         config : str, dict, or Config
             Path to YAML config, dict, or Config object.
         """
-        logger.debug(f"config: {config}")
         if isinstance(config, Config):
             self.config = config
         else:
@@ -370,8 +369,6 @@ class Pipeline:
         results = None
         models = None
         try:
-            from optimhc.visualization import plot_feature_importance, plot_qvalues
-
             os.makedirs(exp_dir, exist_ok=True)
 
             model_type = exp_config.get("model", self.model_type)
@@ -398,6 +395,11 @@ class Pipeline:
                 file_root=exp_name,
                 feature_columns=features,
             )
+
+            if not self.visualization_enabled:
+                return True
+
+            from optimhc.visualization import plot_feature_importance, plot_qvalues
 
             fig_dir = os.path.join(exp_dir, "figures")
 
@@ -471,20 +473,17 @@ class Pipeline:
         psms = self._generate_features(psms)
         pin_path = os.path.join(self.output_dir, f"optimhc.{self.experiment}.pin")
         from optimhc.rescore import mokapot
-        from optimhc.visualization import visualize_feature_correlation
 
         mokapot.write_pin(psms, pin_path)
-        fig_summary_dir = os.path.join(self.output_dir, "figures")
-        os.makedirs(fig_summary_dir, exist_ok=True)
-        visualize_feature_correlation(
-            psms,
-            save_path=os.path.join(fig_summary_dir, "feature_correlation.png"),
-        )
-        # visualize_target_decoy_features(
-        #     psms,
-        #     num_cols=4,
-        #     save_path=os.path.join(fig_summary_dir, 'target_decoy_histogram.png'),
-        # )
+        if self.visualization_enabled:
+            from optimhc.visualization import visualize_feature_correlation
+
+            fig_summary_dir = os.path.join(self.output_dir, "figures")
+            os.makedirs(fig_summary_dir, exist_ok=True)
+            visualize_feature_correlation(
+                psms,
+                save_path=os.path.join(fig_summary_dir, "feature_correlation.png"),
+            )
 
         experiment_configs = self.config.get("experiments", [])
         processes = []

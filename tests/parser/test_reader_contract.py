@@ -282,3 +282,14 @@ def test_pipeline_aligns_observed_charge_features_across_pepxml_runs(tmp_path):
     assert {"charge_2", "charge_3"}.issubset(candidates.feature_columns)
     assert candidates.df["charge_2"].tolist() == [1.0, 1.0, 0.0, 0.0]
     assert candidates.df["charge_3"].tolist() == [0.0, 0.0, 1.0, 1.0]
+
+
+def test_pin_reader_rejects_fractional_charge_with_source_row(tmp_path):
+    path = tmp_path / "search.pin"
+    path.write_text(
+        "SpecId\tLabel\tScanNr\tCharge\tPeptide\tProteins\n"
+        "a\t1\t10\t2.0\tPEPTIDE\tP1\n"
+        "b\t-1\t11\t2.75\tEDITPEP\tDECOY_P2\n"
+    )
+    with pytest.raises(ValueError, match=r"search.pin.*row 3.*Charge.*integer"):
+        read_pin(path)

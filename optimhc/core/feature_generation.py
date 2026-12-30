@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from optimhc.core.ms2_config import validate_ms2_config
 from optimhc.feature.factory import feature_generator_factory
 
 logger = logging.getLogger(__name__)
@@ -24,7 +25,7 @@ _GENERATOR_MODULES = {
 
 @dataclass(frozen=True)
 class FeatureGenerationResult:
-    """Feature column groups and saved prediction tables."""
+    """Feature groups and optional binding prediction tables."""
 
     feature_groups: dict[str, tuple[str, ...]]
     raw_predictions: dict[str, pd.DataFrame]
@@ -68,7 +69,7 @@ def generate_features(psms, config):
     Returns
     -------
     FeatureGenerationResult
-        Generator-to-column groups for experiment selection and optional raw
+        Generator-to-column groups for experiment selection and optional
         binding predictions for intermediate output.
 
     Each configured generator name must be registered. After ``apply()``, the
@@ -81,6 +82,7 @@ def generate_features(psms, config):
     if not feature_generators:
         return FeatureGenerationResult(feature_groups, raw_predictions)
 
+    validate_ms2_config(config)
     keep_intermediate = config.get("keepIntermediate", True)
 
     for generator_config in feature_generators:

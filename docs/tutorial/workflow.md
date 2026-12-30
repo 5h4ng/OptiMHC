@@ -32,7 +32,8 @@ have. For example, `Basic` uses peptide sequences, `DeepLC` needs measured
 retention times and `SpectralSimilarity` needs an mzML file for each run.
 
 See the [feature overview](features/index.md) for the evidence each generator
-adds to rescoring.
+adds to rescoring. With `SpectralSimilarity`, the [MS2 prediction log](features/spectral-similarity.md#prediction-log)
+summarizes the model settings and unique requests once per analysis.
 
 ## Stage 4: Rescoring
 
@@ -59,7 +60,7 @@ threshold to the PSM table.
 - **FlashLFQ file** — accepted peptides in quantification-ready format (when
   `toFlashLFQ: true`). Retention time is written in minutes; missing calculated masses are
   derived from the normalized peptidoform.
-- **BA Parquet intermediate results** — best binding prediction per peptide and predictor, documented under [Binding-Affinity Intermediate Results](features/binding-affinity.md#binding-affinity-intermediate-results).
+- **[`BA.parquet`](features/binding-affinity.md#binding-affinity-intermediate-results)** — best binding prediction per peptide and predictor when available and `keepIntermediate: true`.
 
 ### Visualizations
 
@@ -77,6 +78,8 @@ When `visualization: true`, the pipeline produces:
 Use `optimhc experiment --config experiment_example.yaml` to compare feature
 sets or models on the same candidate PSMs. OptiMHC calculates the features
 once and writes each experiment's results to a separate directory.
+Set `visualization: false` to skip the shared correlation plot and each
+experiment's q-value and feature importance plots.
 
 Use `source` to select whole feature groups or `features` to select individual
 columns. Choose one per experiment. The [experiment example](examples.md#experiment-mode)

@@ -1,16 +1,27 @@
+import json
 import logging
+import os
+import re
+from functools import partial
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from koinapy import Koina
 
 from optimhc import utils
+from optimhc.core.ms2_config import KOINA_URL, MS2Settings, resolve_ms2, validate_comparison
 from optimhc.feature.base_feature_generator import BaseFeatureGenerator
 from optimhc.feature.factory import feature_generator_factory
 from optimhc.feature.numba_utils import align_peaks, compute_similarity_features
-from optimhc.parser import extract_mzml_data
-from optimhc.peptidoform import to_proforma
+from optimhc.parser.ms2 import read_ms2_observations
+from optimhc.prediction.koina import predict_koina_candidates, raw_predictions
+from optimhc.prediction.koina_inputs import validate_candidates
+from optimhc.prediction.metadata import ms2_metadata
+from optimhc.prediction.ms2 import (
+    MS2Prediction,
+    predict_candidates,
+    render_candidates,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,14 +32,16 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
 
     This class works through the following steps:
     1. Extract experimental spectral data from mzML files
-    2. Use Koina for theoretical spectra prediction
+    2. Predict fragment intensities locally or through Koina
     3. Align experimental and predicted spectra
     4. Calculate similarity metrics as features
 
     Parameters
     ----------
+    spectrum_ids : list of str or int
+        Candidate identifiers returned in the original order as ``spectrum_id``.
     peptides : list of str
-        List of peptide sequences.
+        Peptide sequences, optionally with bracketed modification tags.
     charges : list of int
         List of charge states.
     scan_ids : list of int
@@ -48,7 +61,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         Whether to remove flanking previous/next amino acids from peptide sequences.
         Default is False.
     mod_dict : dict, optional
-        Literal text replacements applied to peptide strings before prediction.
+        Deprecated literal replacements applied before sharing MS2 requests.
     url : str
         Koina server URL, default is "koina.wilhelmlab.org:443".
     ssl : bool
@@ -72,11 +85,15 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         fragmentation_types: List[str] = None,
         remove_pre_nxt_aa: bool = False,
         mod_dict: Optional[Dict[str, str]] = None,
-        url: str = "koina.wilhelmlab.org:443",
+        url: str = KOINA_URL,
         ssl: bool = True,
         top_n: int = 36,
         tolerance_ppm: float = 20,
+        *,
+        _settings: MS2Settings | None = None,
+        _peptidoforms: pd.DataFrame | None = None,
     ):
+        validate_comparison(tolerance_ppm, top_n)
         self.spectrum_ids = spectrum_ids
         self.peptides = peptides
         self.charges = charges
@@ -93,8 +110,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         self.top_n = top_n
         self.tolerance_ppm = tolerance_ppm
         self.results = None
-        self._raw_predictions = None
-
+        self._prediction: MS2Prediction | None = None
         logger.info(f"Initializing SpectralSimilarityFeatureGenerator with {len(peptides)} PSMs")
         logger.info(f"Using model: {self.model_type}")
 
@@ -108,7 +124,45 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             }
         )
 
+        if self.mod_dict:
+            logger.warning(
+                "MS2 modificationMap (Python mod_dict) is deprecated. Review the substitutions "
+                "and use reader-resolved modifications before removing the map."
+            )
         self.df["processed_peptide"] = self.df["peptide"].apply(self._preprocess_peptide)
+        if _peptidoforms is None:
+            self._precursors = pd.DataFrame(
+                {"sequence": self.df["processed_peptide"], "mods": "", "mod_sites": ""}
+            )
+        else:
+            self._precursors = _peptidoforms.reset_index(drop=True)
+            self._precursors["sequence"] = self._precursors["sequence"].str.replace("U", "C")
+        self._precursors["psm_id"] = spectrum_ids
+        self._precursors["charge"] = charges
+        for field, values in (
+            ("nce", collision_energies),
+            ("instrument", instruments),
+            ("fragmentation", fragmentation_types),
+        ):
+            if values is not None:
+                self._precursors[field] = values
+        self._backend = _settings.backend if _settings else "koina"
+        if self._backend == "koina":
+            self._precursors["model_peptide"] = self.df["processed_peptide"]
+            validate_candidates(self._precursors, model_type)
+            self._predict = partial(
+                predict_koina_candidates, model_name=model_type, url=url, ssl=ssl
+            )
+        else:
+            from optimhc.prediction.alphapeptdeep import (
+                AlphaPeptDeepMS2Predictor,
+                validate_local_candidates,
+            )
+
+            assert _settings is not None
+            validate_local_candidates(self._precursors)
+            predictor = AlphaPeptDeepMS2Predictor(_settings.model_path, _settings.device)
+            self._predict = partial(predict_candidates, predictor)
         logger.info(f"Received {len(self.df)} PSMs for spectral similarity feature generation")
 
     @property
@@ -146,26 +200,7 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         return self.df
 
     def _preprocess_peptide(self, peptide: str) -> str:
-        """
-        Preprocess peptide sequence.
-
-        As Prosit does not support non-standard amino acid 'U', we replace it with 'C'.
-
-        Parameters
-        ----------
-        peptide : str
-            Original peptide sequence.
-
-        Returns
-        -------
-        str
-            Processed peptide sequence.
-
-        Notes
-        -----
-        This is nonsense when it comes to spectral prediction, but we need to keep it
-        for compatibility with Koina. In the future, this should be prohibited at the input level.
-        """
+        """Apply legacy substitutions and convert residue U outside bracketed tags."""
         processed_peptide = peptide
 
         if self.remove_pre_nxt_aa:
@@ -175,198 +210,23 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             for mod, replacement in self.mod_dict.items():
                 processed_peptide = processed_peptide.replace(mod, replacement)
 
-        # Replace non-standard amino acid 'U' with 'C'.
-        # This is nosense when it comes to spectral prediction.
-        # But we need to keep it for compatibility with Koina.
-        # In the future, this should be prohibited at the input level.
-        if "U" in utils.remove_modifications(processed_peptide):
-            logger.warning(
-                f"Peptide sequence contains non-standard amino acid 'U': {processed_peptide}. Replacing with 'C'."
-            )
-            # Replace 'U' with 'C'
-            processed_peptide = processed_peptide.replace("U", "C")
-
-        return processed_peptide
-
-    def _extract_experimental_spectra(self) -> pd.DataFrame:
-        """
-        Extract experimental spectral data from mzML files.
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame containing experimental spectral data.
-
-        Notes
-        -----
-        The method groups scan IDs by file path for efficiency and extracts
-        spectral data from each mzML file. The resulting DataFrame contains
-        m/z values, intensities, and associated metadata for each spectrum.
-        """
-        logger.info("Extracting experimental spectral data...")
-
-        # Group scan IDs by file path for efficiency
-        file_to_scans = {}
-        for i, row in self.df.iterrows():
-            scan_id = row["scan"]
-            file_path = row["mz_file_path"]
-            if file_path not in file_to_scans:
-                file_to_scans[file_path] = []
-            file_to_scans[file_path].append(scan_id)
-
-        exp_spectra_dfs = []
-        for file_path, scan_ids in file_to_scans.items():
-            logger.info(f"Extracting {len(scan_ids)} scans from {file_path}")
-            spectra_df = extract_mzml_data(file_path, scan_ids)
-            spectra_df["mz_file_path"] = file_path
-            exp_spectra_dfs.append(spectra_df)
-
-        # Merge spectral data from all files
-        if exp_spectra_dfs:
-            exp_spectra_df = pd.concat(exp_spectra_dfs, ignore_index=True)
-            logger.info(f"Successfully extracted {len(exp_spectra_df)} experimental spectra")
-            return exp_spectra_df
-        else:
-            logger.warning("No experimental spectral data found")
-            return pd.DataFrame()
-
-    def _predict_theoretical_spectra(
-        self, processed_peptides: List[str], charges: List[int]
-    ) -> pd.DataFrame:
-        """
-        Use Koina to predict theoretical spectra.
-
-        Parameters
-        ----------
-        processed_peptides : list of str
-            List of preprocessed peptide sequences.
-        charges : list of int
-            List of charge states.
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame containing predicted spectral data.
-
-        Raises
-        ------
-        Exception
-            If there is an error during Koina prediction.
-
-        Notes
-        -----
-        The method uses Koina to predict theoretical spectra for each peptide.
-        For AlphaPeptDeep_ms2_generic model, inputs are split into batches
-        grouped by peptide length for prediction.
-        """
-        logger.info(f"Predicting theoretical spectra using {self.model_type}...")
-
-        inputs = pd.DataFrame()
-        inputs["peptide_sequences"] = np.array(processed_peptides)
-        inputs["precursor_charges"] = np.array(charges)
-
-        if self.collision_energies is not None:
-            inputs["collision_energies"] = np.array(self.collision_energies)
-
-        if self.instruments is not None:
-            inputs["instrument_types"] = np.array(self.instruments)
-
-        if self.fragmentation_types is not None:
-            inputs["fragmentation_types"] = np.array(self.fragmentation_types)
-
-        model = Koina(self.model_type, self.url, ssl=self.ssl)
-
-        try:
-            predictions = model.predict(inputs)
-        except Exception as e:
-            logger.error(f"Error during Koina prediction: {e}")
-            logger.error("Koina prediction failed. Please check:")
-            logger.error("- Input parameters compatibility")
-            logger.error("- Supported modifications")
-            logger.error("- Peptide length limits")
-            logger.error("Details at: https://koina.proteomicsdb.org/")
-
-            if self.model_type == "AlphaPeptDeep_ms2_generic":
-                logger.info(
-                    "Splitting inputs into batches grouped by peptide length for prediction..."
-                )
-                import re
-
-                # Compute peptide length by removing modifications in square brackets.
-                inputs["peptide_length"] = inputs["peptide_sequences"].apply(
-                    lambda x: len(re.sub(r"\[.*?\]", "", x))
-                )
-
-                predictions_batches = []
-                # Group the DataFrame by calculated peptide length. Each group is submitted as one batch.
-                for peptide_length, group in inputs.groupby("peptide_length"):
-                    logger.info(
-                        f"Processing {len(group)} entries for peptide length {peptide_length}."
-                    )
-                    try:
-                        batch_predictions = model.predict(group)
-                        predictions_batches.append(batch_predictions)
-                    except Exception as batch_error:
-                        logger.error(
-                            f"Error during Koina prediction for batch with peptide length {peptide_length}: {batch_error}"
-                        )
-                        logger.error(f"Batch data:\n{group}")
-                        # # Save the batch data for debugging
-                        # group.to_csv(
-                        #     f"batch_error_peptide_length_{peptide_length}.csv",
-                        #     index=False,
-                        # )
-                        # logger.error(
-                        #     f"Batch data saved to batch_error_peptide_length_{peptide_length}.csv"
-                        # )
-                        raise
-                predictions = pd.concat(predictions_batches, ignore_index=True)
-            else:
-                raise ValueError(f"Unsupported model type: {self.model_type}")
-
-        # Save the raw prediction results
-        self._raw_predictions = predictions.copy()
-
-        # Convert prediction results to a suitable format
-        pred_df = predictions.copy()
-        pred_df.rename(
-            columns={
-                "peptide_sequences": "processed_peptide",
-                "precursor_charges": "charge",
-                "intensities": "pred_intensity",
-                "mz": "pred_mz",
-            },
-            inplace=True,
-        )
-
-        # Group by peptide and charge, convert predicted mz and intensity to lists
-        grouped_df = (
-            pred_df.groupby(["processed_peptide", "charge"])
-            .agg({"pred_intensity": list, "pred_mz": list, "annotation": list})
-            .reset_index()
-        )
-
-        logger.info(f"Successfully predicted {len(grouped_df)} theoretical spectra")
-        return grouped_df
+        pieces = re.split(r"(\[[^\]]*\])", processed_peptide)
+        if any("U" in part for part in pieces[::2]):
+            logger.warning("Replacing residue U with C for MS2 prediction only.")
+            pieces[::2] = [part.replace("U", "C") for part in pieces[::2]]
+        return "".join(pieces)
 
     @property
     def raw_predictions(self) -> pd.DataFrame:
-        """
-        Returns the raw prediction results from Koina.
-
-        Returns
-        -------
-        pd.DataFrame
-            Raw prediction results DataFrame.
-        """
-        if self._raw_predictions is None:
-            if self.results is None:
-                self.results = self._generate_features()
-        return self._raw_predictions
+        """Return retained fragments once per distinct request, before top-N selection."""
+        if self._prediction is None:
+            self.generate_features()
+        assert self._prediction is not None
+        return raw_predictions(self._prediction)
 
     def get_raw_predictions(self) -> pd.DataFrame:
         """
-        Get the raw prediction results DataFrame from Koina.
+        Get the retained ions in the legacy Koina column format.
 
         Returns
         -------
@@ -388,11 +248,8 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         """
         if "index" not in kwargs:
             kwargs["index"] = False
-        if self.raw_predictions is not None:
-            self.raw_predictions.to_csv(file_path, **kwargs)
-            logger.info(f"Raw prediction results saved to: {file_path}")
-        else:
-            logger.warning("No raw prediction results available to save.")
+        self.raw_predictions.to_csv(file_path, **kwargs)
+        logger.info(f"Raw prediction results saved to: {file_path}")
 
     def _sort_spectrum_by_mz(
         self,
@@ -534,7 +391,8 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             - Top N matching index pairs, shape (top_n, 2)
         """
         num_peaks = min(top_n, len(aligned_pred_intensity))
-        top_pred_indices = np.argsort(-aligned_pred_intensity)[:num_peaks]
+        # Alignment already orders ions by ascending m/z. Preserve that order for ties.
+        top_pred_indices = np.argsort(-aligned_pred_intensity, kind="stable")[:num_peaks]
 
         top_exp_intensity = aligned_exp_intensity[top_pred_indices]
         top_pred_intensity = aligned_pred_intensity[top_pred_indices]
@@ -634,35 +492,28 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
             DataFrame containing generated features.
         """
         psm_df = self.df.copy()
-        pred_spectra_df = self._predict_theoretical_spectra(
-            processed_peptides=psm_df["processed_peptide"].tolist(),
-            charges=psm_df["charge"].tolist(),
+        observations = read_ms2_observations(
+            zip(psm_df["mz_file_path"], psm_df["scan"], psm_df["charge"])
         )
+        if not observations:
+            raise ValueError("SpectralSimilarity requires observed MS/MS spectra.")
+        peaks = [observations[key] for key in zip(psm_df["mz_file_path"], psm_df["scan"])]
+        psm_df["mz"] = [spectrum.mz for spectrum in peaks]
+        psm_df["intensity"] = [spectrum.intensity for spectrum in peaks]
 
-        exp_spectra_df = self._extract_experimental_spectra()
-
-        if exp_spectra_df.empty:
-            raise ValueError("SpectralSimilarity could not extract experimental spectra.")
-
-        psm_df = pd.merge(
-            psm_df,
-            exp_spectra_df,
-            on=["scan", "mz_file_path", "charge"],
-            how="inner",
-            validate="m:1",
-        )
-        if len(psm_df) != len(self.df):
-            raise ValueError(
-                f"SpectralSimilarity expected {len(self.df)} PSM rows after matching "
-                f"experimental spectra, but found {len(psm_df)}."
-            )
-
-        psm_df = pd.merge(psm_df, pred_spectra_df, on=["processed_peptide", "charge"], how="inner")
-        if len(psm_df) != len(self.df):
-            raise ValueError(
-                f"SpectralSimilarity expected {len(self.df)} PSM rows after matching "
-                f"predicted spectra, but found {len(psm_df)}."
-            )
+        prediction, mapping = self._predict(self._precursors)
+        request_ids = mapping.reindex(psm_df["spectrum_id"]).to_numpy()
+        requests = prediction.precursor_df.set_index("precursor_idx").loc[request_ids]
+        ranges = list(zip(requests["flat_frag_start_idx"], requests["flat_frag_stop_idx"]))
+        fragments = prediction.fragment_df
+        for field, target in (
+            ("mz", "pred_mz"),
+            ("intensity", "pred_intensity"),
+            ("annotation", "annotation"),
+        ):
+            if field in fragments:
+                values = fragments[field].to_numpy()
+                psm_df[target] = [values[start:stop] for start, stop in ranges]
 
         n_rows = len(psm_df)
         logger.info(f"Matching experimental and predicted spectra for {n_rows} PSMs...")
@@ -762,6 +613,9 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         if pred_ann_sorted_list is not None:
             psm_df["pred_annotation_sorted"] = pred_ann_sorted_list
 
+        if not has_annotation:
+            psm_df["annotation"] = None
+
         result_columns = [
             "mz_file_path",
             "spectrum_id",
@@ -801,6 +655,9 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         logger.info(
             f"Successfully generated spectral similarity features for {len(result_df)} PSMs"
         )
+        summary = ms2_metadata(prediction, self._backend, self.model_type, self.url, self.ssl)
+        logger.info("MS2 prediction: %s", json.dumps(summary))
+        self._prediction = prediction
         return result_df
 
     def generate_features(self) -> pd.DataFrame:
@@ -837,59 +694,28 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         """
         return self.results
 
-    @staticmethod
-    def _resolve_mzml_paths(psms, params):
-        """Return ``<mzmlDir>/<run>.mzML`` for each PSM.
-
-        ``params`` must contain ``mzmlDir`` and each PSM must contain ``run``.
-        """
-        import os
-
-        mzml_dir = params.get("mzmlDir", None)
-        if mzml_dir is None:
-            raise ValueError("mzmlDir is required for SpectralSimilarity feature generator.")
-        mz_file_paths = [os.path.join(mzml_dir, f"{run}.mzML") for run in psms.df["run"]]
-        for mz_file_path in set(mz_file_paths):
-            if not os.path.exists(mz_file_path):
-                logger.error(f"mzML file not found: {mz_file_path}")
-
-        return mz_file_paths
-
     @classmethod
     def from_config(cls, psms, config, params):
-        mz_file_paths = cls._resolve_mzml_paths(psms, params)
-        mod_dict = config.get("modificationMap", None)
-        if mod_dict == {}:
-            mod_dict = None
-
-        model_type = params.get("model", None)
-        if model_type is None:
-            raise ValueError("Model type is required for SpectralSimilarity feature generator.")
-
+        settings = resolve_ms2(config, params)
+        mz_file_paths = [os.path.join(settings.directory, f"{run}.mzML") for run in psms.df["run"]]
+        mod_dict = config.get("modificationMap")
         n = len(psms)
-        collision_energy = params.get("collisionEnergy", None)
-        instrument = params.get("instrument", None)
-        fragmentation_type = params.get("fragmentationType", None)
-
         return cls(
+            _settings=settings,
+            _peptidoforms=psms.df[["sequence", "mods", "mod_sites"]],
             spectrum_ids=psms.df["psm_id"].tolist(),
-            peptides=[
-                to_proforma(sequence, mods, sites)
-                for sequence, mods, sites in zip(
-                    psms.df["sequence"], psms.df["mods"], psms.df["mod_sites"]
-                )
-            ],
+            peptides=render_candidates(psms.df),
             charges=psms.df["charge"].tolist(),
             scan_ids=psms.df["scan"].tolist(),
             mz_file_paths=mz_file_paths,
-            model_type=model_type,
-            collision_energies=[collision_energy] * n if collision_energy else None,
-            instruments=[instrument] * n if instrument else None,
-            fragmentation_types=[fragmentation_type] * n if fragmentation_type else None,
-            remove_pre_nxt_aa=config["removePreNxtAA"],
+            model_type=settings.model,
+            collision_energies=[settings.nce] * n if settings.nce is not None else None,
+            instruments=[settings.instrument] * n if settings.instrument else None,
+            fragmentation_types=[settings.fragmentation] * n if settings.fragmentation else None,
+            remove_pre_nxt_aa=config.get("removePreNxtAA", False),
             mod_dict=mod_dict,
-            url=params.get("url"),
-            ssl=params.get("ssl", True),
+            url=settings.url,
+            ssl=settings.ssl,
             top_n=params.get("numTopPeaks", 36),
             tolerance_ppm=params.get("tolerance", 20),
         )

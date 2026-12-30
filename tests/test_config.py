@@ -183,3 +183,32 @@ class TestDefaultConfig:
 
         with pytest.raises(ValueError, match="either 'source' or 'features'"):
             config.validate()
+
+
+@pytest.mark.parametrize(
+    ("top", "nested"),
+    [
+        ({}, {}),
+        ({"mzmlDir": "."}, {"mzmlDir": "."}),
+        ({"mzmlDir": None}, {"mzmlDir": "."}),
+        ({"mzmlDir": False}, {}),
+        ({}, {"mzmlDir": " "}),
+        ({"mzmlDir": "missing"}, {}),
+        ({}, {"mzmlDir": "input.pin"}),
+    ],
+)
+def test_active_ms2_requires_one_directory(tmp_path, monkeypatch, top, nested):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.pin").touch()
+    config = Config(
+        {
+            "inputFile": "input.pin",
+            "inputType": "pin",
+            "featureGenerator": [
+                {"name": "SpectralSimilarity", "params": {"model": "custom", **nested}}
+            ],
+            **top,
+        }
+    )
+    with pytest.raises(ValueError, match="mzmlDir"):
+        config.validate()
