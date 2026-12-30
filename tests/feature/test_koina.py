@@ -452,7 +452,7 @@ def test_generic_accepts_paired_terminal_and_residue_modifications(mzml_files, k
 
 @pytest.mark.parametrize("generic", [False, True])
 def test_only_declared_conditions_distinguish_requests_and_appear_in_outputs(
-    generic, koina, mzml_files
+    generic, koina, mzml_files, read_ms2_log
 ):
     client = koina.return_value
     if generic:
@@ -479,7 +479,7 @@ def test_only_declared_conditions_distinguish_requests_and_appear_in_outputs(
     raw = generator.get_raw_predictions()
     assert len(raw) == 2
     assert set(raw) == {*client.model_inputs, "mz", "intensities", "annotation"}
-    record = generator.prediction_metadata
+    record = read_ms2_log()
     assert record["unique_requests"] == 1
     assert "fragmentation" not in record
     if generic:

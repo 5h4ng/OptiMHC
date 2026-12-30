@@ -1,3 +1,4 @@
+import json
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -8,6 +9,22 @@ import numpy as np
 import pandas as pd
 import pytest
 from pyteomics import mzml
+
+
+@pytest.fixture
+def read_ms2_log(caplog):
+    """Read the single prediction summary logged since the last check."""
+    caplog.set_level("INFO", logger="optimhc.feature.spectral_similarity")
+
+    def read():
+        prefix = "MS2 prediction: "
+        reports = [message for message in caplog.messages if message.startswith(prefix)]
+        assert len(reports) == 1
+        assert "PEPTIDE" not in reports[0]
+        caplog.clear()
+        return json.loads(reports[0].removeprefix(prefix))
+
+    return read
 
 
 @pytest.fixture

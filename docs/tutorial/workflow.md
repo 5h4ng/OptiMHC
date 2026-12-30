@@ -32,7 +32,8 @@ have. For example, `Basic` uses peptide sequences, `DeepLC` needs measured
 retention times and `SpectralSimilarity` needs an mzML file for each run.
 
 See the [feature overview](features/index.md) for the evidence each generator
-adds to rescoring.
+adds to rescoring. With `SpectralSimilarity`, the [MS2 prediction log](features/spectral-similarity.md#prediction-log)
+summarizes the model settings and unique requests once per analysis.
 
 ## Stage 4: Rescoring
 
@@ -59,8 +60,7 @@ threshold to the PSM table.
 - **FlashLFQ file** — accepted peptides in quantification-ready format (when
   `toFlashLFQ: true`). Retention time is written in minutes; missing calculated masses are
   derived from the normalized peptidoform.
-- **[MS2 prediction record](features/spectral-similarity.md#prediction-record)** — one shared `prediction_metadata.json` when `SpectralSimilarity` and `keepIntermediate` are enabled.
-- **BA Parquet intermediate results** — best binding prediction per peptide and predictor, documented under [Binding-Affinity Intermediate Results](features/binding-affinity.md#binding-affinity-intermediate-results).
+- **[`BA.parquet`](features/binding-affinity.md#binding-affinity-intermediate-results)** — best binding prediction per peptide and predictor when available and `keepIntermediate: true`.
 
 ### Visualizations
 

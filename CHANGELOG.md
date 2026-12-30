@@ -16,11 +16,11 @@
 
 ### Added
 
-- Spectral similarity logs the model settings and unique MS2 request count.
-  With `keepIntermediate: true` (the default), pipeline and experiment mode
-  save one `intermediate_results/prediction_metadata.json` per analysis.
-  Only conditions that the model accepts distinguish requests and appear
-  in metadata and raw predictions. No MS2 fragment tables are exported automatically.
+- Spectral similarity logs the model settings and unique MS2 request count
+  once per analysis. Only conditions that the model accepts distinguish
+  requests and appear in the log and raw predictions. OptiMHC writes no
+  separate MS2 settings or fragment files. `keepIntermediate` still controls
+  the binding prediction table (`BA.parquet`).
 - Run local MS2 prediction with the `alphapeptdeep` extra. In
   `prediction.ms2`, set `backend: alphapeptdeep`, `model: generic`, `instrument`
   and `collisionEnergy`. The first run downloads and verifies the default

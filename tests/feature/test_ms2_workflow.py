@@ -1,7 +1,6 @@
 """MS2 prediction is shared by all rescoring experiments in an analysis."""
 
 import hashlib
-import json
 from multiprocessing import get_context
 from pathlib import Path
 from unittest.mock import patch
@@ -57,12 +56,9 @@ def workflow(tmp_path, mzml_files, rescoring_candidates, koina):
     }
 
 
-def _read_metadata(output):
-    metadata = output / "intermediate_results" / "prediction_metadata.json"
-    assert list(output.rglob(metadata.name)) == [metadata]
-    assert list(metadata.parent.iterdir()) == [metadata]
-    assert "PEPTIDE" not in metadata.read_text()
-    return json.loads(metadata.read_text())["ms2"]
+def _check_no_ms2_files(output):
+    assert not list(output.rglob("prediction_metadata.json"))
+    assert not list(output.rglob("intermediate_results"))
 
 
 def _check_worker(folder, psms, columns):
@@ -83,8 +79,8 @@ def _check_worker(folder, psms, columns):
 
 
 @pytest.mark.parametrize("backend", ["koina", "alphapeptdeep"])
-def test_experiments_share_predictions_and_metadata(
-    workflow, koina, backend, request, monkeypatch
+def test_experiments_share_predictions_without_ms2_files(
+    workflow, koina, backend, request, monkeypatch, read_ms2_log
 ):
     # Spawn forces worker arguments through serialization even on platforms that fork.
     # Both simulated runtimes contain unpicklable mocks.
@@ -103,7 +99,8 @@ def test_experiments_share_predictions_and_metadata(
     experiments = Pipeline({**workflow, "experimentName": "experiments"})
     experiments.run_experiments()
     output = Path(experiments.output_dir)
-    record = _read_metadata(output)
+    _check_no_ms2_files(output)
+    record = read_ms2_log()
     assert record["unique_requests"] == 2
     assert record["backend"] == backend
     assert record["instrument"] == "QE"
@@ -140,7 +137,8 @@ def test_experiments_share_predictions_and_metadata(
     assert len(brew.call_args.args[0].data) == 1200
     assert set(brew.call_args.args[0].data.filename) == {"run_a", "run_b"}
     assert predict.call_count == 2
-    assert _read_metadata(Path(pipeline.output_dir)) == record
+    _check_no_ms2_files(Path(pipeline.output_dir))
+    assert read_ms2_log() == record
     assert set(psms.df) == {
         *pipeline.read_input().df,
         *pipeline.feature_groups["SpectralSimilarity"],
@@ -154,7 +152,8 @@ def test_experiments_share_predictions_and_metadata(
     _check_worker(output / "subset", psms, ["score", "cosine_similarity"])
     disabled = Pipeline({**workflow, "experimentName": "disabled", "keepIntermediate": False})
     disabled.run()
-    assert not (Path(disabled.output_dir) / "intermediate_results").exists()
+    _check_no_ms2_files(Path(disabled.output_dir))
+    assert read_ms2_log() == record
     assert predict.call_count == 3
     for extension in ("pin", "mokapot.psms.txt", "mokapot.peptides.txt"):
         single = Path(pipeline.output_dir) / f"optimhc.{extension}"
@@ -165,23 +164,20 @@ def test_experiments_share_predictions_and_metadata(
         )
 
 
-def test_disabled_export_logs_predictions_without_touching_files(workflow, caplog):
-    pipeline = Pipeline({**workflow, "keepIntermediate": False})
+@pytest.mark.parametrize("keep", [True, False])
+def test_ms2_logs_predictions_without_touching_files(workflow, read_ms2_log, keep):
+    pipeline = Pipeline({**workflow, "keepIntermediate": keep})
     folder = Path(pipeline.output_dir) / "intermediate_results"
     folder.mkdir()
     metadata = folder / "prediction_metadata.json"
     metadata.write_text("preserve")
-    caplog.set_level("INFO")
     pipeline.run()
     assert metadata.read_text() == "preserve"
     assert list(folder.iterdir()) == [metadata]
-    reports = [message for message in caplog.messages if message.startswith("MS2 prediction: ")]
-    assert len(reports) == 1
-    assert "PEPTIDE" not in reports[0]
-    assert json.loads(reports[0].removeprefix("MS2 prediction: "))["unique_requests"] == 2
+    assert read_ms2_log()["unique_requests"] == 2
 
 
-def test_binding_and_ms2_exports_are_independent_of_rescoring(workflow):
+def test_only_binding_predictions_are_exported_with_ms2(workflow):
     # mhctools otherwise replaces the application's logging configuration at import.
     with patch("logging.config.fileConfig"):
         from optimhc.feature import netmhcpan
@@ -203,12 +199,10 @@ def test_binding_and_ms2_exports_are_independent_of_rescoring(workflow):
         enabled.run()
         disabled.run()
     folder = Path(enabled.output_dir) / "intermediate_results"
-    assert sorted(path.name for path in folder.iterdir()) == [
-        "BA.parquet",
-        "prediction_metadata.json",
-    ]
+    assert list(folder.iterdir()) == [folder / "BA.parquet"]
+    assert not list(Path(enabled.output_dir).rglob("prediction_metadata.json"))
     table = pd.read_parquet(folder / "BA.parquet")
     assert table.netmhcpan_affinity.to_dict() == {"PEPTIDEAK": 10.0, "PEPTIDECK": 80.0}
-    assert not (Path(disabled.output_dir) / "intermediate_results").exists()
+    _check_no_ms2_files(Path(disabled.output_dir))
     for path in Path(enabled.output_dir).glob("optimhc.*"):
         assert path.read_bytes() == (Path(disabled.output_dir) / path.name).read_bytes()

@@ -491,7 +491,9 @@ def test_inactive_local_prediction_skips_the_cache(analysis, runtime, bundle):
 
 
 @pytest.mark.parametrize("fail", [False, True])
-def test_local_model_lifetime_ends_after_prediction(analysis, runtime, monkeypatch, fail):
+def test_local_model_lifetime_ends_after_prediction(
+    analysis, runtime, monkeypatch, fail, read_ms2_log
+):
     import gc
     import weakref
 
@@ -516,7 +518,7 @@ def test_local_model_lifetime_ends_after_prediction(analysis, runtime, monkeypat
         with pytest.raises(RuntimeError, match="prediction failed"):
             generate_features(psms, pipeline.config)
     else:
-        generated = generate_features(psms, pipeline.config)
-        assert generated.ms2_metadata["unique_requests"] == 2
+        generate_features(psms, pipeline.config)
+        assert read_ms2_log()["unique_requests"] == 2
     gc.collect()
     assert len(models) == 1 and models[0]() is None

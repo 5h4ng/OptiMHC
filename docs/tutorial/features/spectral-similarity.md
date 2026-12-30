@@ -90,31 +90,31 @@ The local model accepts `QE`, `Lumos`, `timsTOF`, `SciexTOF` and `ThermoTOF`
 charge. OptiMHC checks modification names and sites before loading the weights.
 It passes sequences, modifications and positions separately to AlphaPeptDeep.
 
-## Prediction record
+## Prediction log
 
-OptiMHC logs the MS2 prediction settings once per analysis. With the default
-`keepIntermediate: true`, it also saves the record in
-`<outputDir>/<experimentName>/intermediate_results/prediction_metadata.json`.
-All [experiments](../workflow.md#experiment-mode) share this file and the
-same generated features. To compare two prediction backends, run separate
+At the default `INFO` level, OptiMHC logs one MS2 prediction summary per
+analysis. All [experiments](../workflow.md#experiment-mode) reuse the same
+generated features. To compare two prediction backends, run separate
 analyses with different output directories.
 
-The `ms2` entry lists the backend, model, software versions, instrument,
-prediction NCE and number of unique requests. For example, two scans of
-the same peptidoform at the same charge and prediction settings count as
-one request (`unique_requests: 1`) and two candidate comparisons. Koina
-records include the endpoint, TLS setting and `unknown` for the remote
-version. Only conditions declared by the Koina model distinguish requests
-and appear in the record and raw predictions. For example, two candidates
-that differ only in prediction NCE share one request when a custom model
-accepts only peptidoform and charge. Local records include the device used and the checkpoint source
-and SHA-256. The record excludes peptide sequences and credentials.
+The summary lists the backend, model, software versions, applicable prediction
+conditions (such as instrument and prediction NCE) and number of unique
+requests. For example, two scans of the same peptidoform at the same charge
+and prediction settings count as one request (`unique_requests: 1`) and two
+candidate comparisons.
 
-OptiMHC never exports MS2 fragments automatically. The
+For Koina, the log includes the endpoint, TLS setting and `unknown` for the
+remote version. Only conditions declared by the model distinguish requests
+and appear in the summary and raw predictions. For example, a model that
+accepts only peptidoform and charge shares one request across prediction
+NCEs. For local prediction, the log includes the device, checkpoint source
+and SHA-256. The summary excludes peptide sequences and credentials.
+
+Neither workflow automatically exports MS2 settings or fragments.
+The `keepIntermediate` setting controls the
 [binding prediction table](binding-affinity.md#binding-affinity-intermediate-results)
-is written separately when binding predictions are available. Set
-`keepIntermediate: false` to skip both files while retaining the log,
-features and rescoring results. Existing intermediate files are left in place.
+when binding predictions are available. It has no effect on the MS2 log,
+generated features or rescoring results.
 
 ## Migrating existing analyses
 

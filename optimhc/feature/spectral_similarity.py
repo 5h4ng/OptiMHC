@@ -111,7 +111,6 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         self.tolerance_ppm = tolerance_ppm
         self.results = None
         self._prediction: MS2Prediction | None = None
-        self.prediction_metadata: dict[str, object] | None = None
         logger.info(f"Initializing SpectralSimilarityFeatureGenerator with {len(peptides)} PSMs")
         logger.info(f"Using model: {self.model_type}")
 
@@ -656,10 +655,8 @@ class SpectralSimilarityFeatureGenerator(BaseFeatureGenerator):
         logger.info(
             f"Successfully generated spectral similarity features for {len(result_df)} PSMs"
         )
-        self.prediction_metadata = ms2_metadata(
-            prediction, self._backend, self.model_type, self.url, self.ssl
-        )
-        logger.info("MS2 prediction: %s", json.dumps(self.prediction_metadata))
+        summary = ms2_metadata(prediction, self._backend, self.model_type, self.url, self.ssl)
+        logger.info("MS2 prediction: %s", json.dumps(summary))
         self._prediction = prediction
         return result_df
 

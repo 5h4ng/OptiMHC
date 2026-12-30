@@ -1,5 +1,4 @@
 import gc
-import json
 import logging
 import os
 import re
@@ -173,23 +172,15 @@ class Pipeline:
         """
         generated = generate_features(psms, self.config)
         self.feature_groups = generated.feature_groups
-        if self.config.get("keepIntermediate", True) and (
-            generated.raw_predictions or generated.ms2_metadata
-        ):
+        if self.config.get("keepIntermediate", True) and generated.raw_predictions:
             from optimhc.core.feature_generation import _build_ba_parquet
 
             intermediate_results_dir = os.path.join(self.output_dir, "intermediate_results")
             os.makedirs(intermediate_results_dir, exist_ok=True)
-            if generated.ms2_metadata:
-                path = os.path.join(intermediate_results_dir, "prediction_metadata.json")
-                with open(path, "w", encoding="utf-8") as stream:
-                    json.dump({"ms2": generated.ms2_metadata}, stream, indent=2)
-                    stream.write("\n")
-            if generated.raw_predictions:
-                _build_ba_parquet(
-                    generated.raw_predictions,
-                    os.path.join(intermediate_results_dir, "BA.parquet"),
-                )
+            _build_ba_parquet(
+                generated.raw_predictions,
+                os.path.join(intermediate_results_dir, "BA.parquet"),
+            )
         return psms
 
     @staticmethod
